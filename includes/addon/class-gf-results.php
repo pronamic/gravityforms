@@ -659,7 +659,7 @@ if ( ! class_exists( 'GFResults' ) ) {
 					foreach ( $results as $choice_val => $score ) {
 						$field_results .= '<tr>';
 						$field_results .= "      <td class='gresults-rank-field-label' style='text-align:left;'>";
-						$field_results .= RGFormsModel::get_choice_text( $field, $choice_val );
+						$field_results .= esc_html( RGFormsModel::get_choice_text( $field, $choice_val ) );
 						$field_results .= '      </td>';
 						$field_results .= "      <td class='gresults-rank-field-score'>";
 						$field_results .= $score;
@@ -801,10 +801,24 @@ if ( ! class_exists( 'GFResults' ) ) {
 								}
 							}
 						} elseif ( $field_type == 'rank' ) {
-							$score  = count( rgar( $field, 'choices' ) );
-							$values = explode( ',', $value );
+							$choices = rgar( $field, 'choices' );
+							$score   = is_array( $choices ) ? count( $choices ) : 0;
+							$values  = explode( ',', $value );
 							foreach ( $values as $ranked_value ) {
-								$field_data[ $field->id ][ $ranked_value ] += $score;
+								// Only count values that match one of the field's choices.
+								$matched_value = null;
+								if ( is_array( $choices ) ) {
+									foreach ( $choices as $choice ) {
+										if ( RGFormsModel::choice_value_match( $field, $choice, $ranked_value ) ) {
+											$matched_value = rgar( $choice, 'value' );
+											break;
+										}
+									}
+								}
+								if ( null === $matched_value ) {
+									continue;
+								}
+								$field_data[ $field->id ][ $matched_value ] += $score;
 								$score --;
 							}
 						} else {

@@ -352,7 +352,7 @@ class GF_REST_Forms_Controller extends GF_REST_Controller {
 		 * @param string|array    $capability The capability required for this endpoint.
 		 * @param WP_REST_Request $request    Full data about the request.
 		 */
-		$capability = apply_filters( 'gform_rest_api_capability_put_forms', 'gravityforms_create_form', $request );
+		$capability = apply_filters( 'gform_rest_api_capability_put_forms', 'gravityforms_edit_forms', $request );
 		return $this->current_user_can_any( $capability, $request );
 	}
 

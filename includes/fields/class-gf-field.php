@@ -3062,7 +3062,8 @@ class GF_Field extends stdClass implements ArrayAccess {
 
 		$values = array();
 		foreach ( $choices as $choice ) {
-			$values[] = $this->get_choice_option_value( $choice );
+			$option_value = $this->get_choice_option_value( $choice );
+			$values[]     = html_entity_decode( esc_attr( (string) $option_value ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		}
 
 		return $values;

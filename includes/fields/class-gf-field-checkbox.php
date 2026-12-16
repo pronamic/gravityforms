@@ -598,7 +598,8 @@ class GF_Field_Checkbox extends GF_Field {
 				$input_id = $id . '.' . $index++;
 			}
 
-			$return[ $input_id ] = $this->get_choice_option_value( $choice );
+			$option_value        = $this->get_choice_option_value( $choice );
+			$return[ $input_id ] = html_entity_decode( esc_attr( (string) $option_value ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		}
 
 		return $return;

@@ -18,9 +18,14 @@ class GFEntryList {
 			return;
 		}
 
-		$form_id = rgget( 'id' );
+		if ( ! GFCommon::current_user_can_any( 'gravityforms_delete_entries' ) ) {
+			wp_die( esc_html__( "You don't have adequate permission to restore entries.", 'gravityforms' ) );
+		}
+
 		// Verify nonce.
 		check_admin_referer( 'gf_restore_entry' );
+
+		$form_id = rgget( 'id' );
 
 		// Restore entry.
 		GFFormsModel::update_entry_property( rgget( 'restore' ), 'status', 'active' );
@@ -69,19 +74,22 @@ class GFEntryList {
 		// Add message for trashed entry.
 		if ( rgget( 'trashed_entry' ) ) {
 
-			// Prepare URL.
-			$restore_url = add_query_arg( 'restore', rgget( 'trashed_entry' ) );
-			$restore_url = remove_query_arg( 'trashed_entry', $restore_url );
-			$restore_url = wp_nonce_url( $restore_url, 'gf_restore_entry' );
+			if ( GFCommon::current_user_can_any( 'gravityforms_delete_entries' ) ) {
+				// Prepare URL.
+				$restore_url = add_query_arg( 'restore', rgget( 'trashed_entry' ) );
+				$restore_url = remove_query_arg( 'trashed_entry', $restore_url );
+				$restore_url = wp_nonce_url( $restore_url, 'gf_restore_entry' );
 
-			GFCommon::add_dismissible_message(
-				sprintf(
+				$message = sprintf(
 					esc_html__( '1 entry moved to the Trash. %sUndo%s', 'gravityforms' ),
 					'<a href="' . esc_url( $restore_url ) . '">',
 					'</a>'
-				),
-				'success'
-			);
+				);
+			} else {
+				$message = esc_html__( '1 entry moved to the Trash.', 'gravityforms' );
+			}
+
+			GFCommon::add_dismissible_message( $message, 'success' );
 
 		}
 
@@ -1693,8 +1701,13 @@ final class GF_Entry_List_Table extends WP_List_Table {
 	 */
 	protected function pagination( $which ) {
 		ob_start();
-		parent::pagination( $which );
+		// Render the top markup for both locations so the bottom also gets the current page input.
+		parent::pagination( 'top' );
 		$pagination = ob_get_clean();
+
+		if ( 'bottom' === $which ) {
+			$pagination = GFCommon::make_bottom_pagination_unique( $pagination );
+		}
 
 		$export_link = $this->get_export_entries_link();
 		if ( $export_link && false !== strpos( $pagination, 'tablenav-pages' ) ) {
@@ -2298,12 +2311,20 @@ final class GF_Entry_List_Table extends WP_List_Table {
 					}
 				}));
 
-				jQuery( '#current-page-selector').keyup( function( event ) {
-					if (event.keyCode == 13) {
-						var url = <?php echo json_encode( esc_url_raw( remove_query_arg( 'paged' ) ) ); ?>;
-						var page = parseInt( this.value );
-						document.location = url + '&paged=' + page;
+				jQuery( '#current-page-selector, #current-page-selector-bottom' ).on( 'keydown keypress', function( event ) {
+					if ( event.which === 13 || event.keyCode === 13 ) {
 						event.preventDefault();
+						event.stopPropagation();
+
+						var url  = <?php echo json_encode( esc_url_raw( remove_query_arg( 'paged' ) ) ); ?>;
+						var page = parseInt( this.value, 10 );
+
+						if ( isNaN( page ) || page < 1 ) {
+							page = 1;
+						}
+
+						var separator = url.indexOf( '?' ) === -1 ? '?' : '&';
+						document.location = url + separator + 'paged=' + page;
 					}
 				});
 

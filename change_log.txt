@@ -1,9 +1,43 @@
-### 3.2.3.1
+### 3.3.0 | 2026-12-15
+- Added a new Slider Field.
+- Added a dismissible banner when Gravity Forms updates to a new major or minor version to alert users to new features.
+- Added a Help pulldown on all Gravity Forms pages with links to documentation, support, and new features.
+- Added a MCP endpoint mode for sites connected to WordPress.com through Jetpack.
+- Added security enhancements.
+- Added the new [`gform_save_and_continue_resume_link_limits`](https://docs.gravityforms.com/gform_save_and_continue_resume_link_limits) filter to adjust the hourly limit for the number of Save and Continue links that can be requested by one IP address.
+- Updated the {all_fields} merge tag not to evaluate field conditional logic, so it displays the same fields as the Entry Detail page.
+- Updated the About page to provide more information about the latest releases.
+- Updated the feeds list message displayed when add-ons are disconnected and there are configured feeds.
+- Updated the minimum WordPress version (for support) on the System Status page to 7.1.
+- Fixed a bug that prevented keyboard navigation from working on the form list page.
+- Fixed an issue in the block editor where selecting a color for form elements (such as inputs or labels) in the block style settings did not update the preview in real time.
+- Fixed an issue in the form editor where updating the price on Shipping fields or Product fields with quantity disabled did not update the preview in real time.
+- Fixed an issue that allowed unsupported Quiz, Polls, and Survey fields to be listed on the merge tag selector for calculations.
+- Fixed an issue that caused the bulk actions Apply button to be misaligned.
+- Fixed an issue that caused the form to fail validation when special characters were used in a product field label or choices.
+- Fixed an issue that caused the list of countries for the international phone format to be incorrectly sorted for non-English languages.
+- Fixed an issue that causes the Datepicker field calendar to not display correctly.
+- Fixed an issue that made default notification notes to always use WordPress as the name for the email service.
+- Fixed an issue that prevented the correct handling of updates for sites exceeding the allowed site activations.
+- Fixed an issue that prevented the dial code for a manually typed international phone to be properly formatted.
+- Fixed an issue where an unsaved progress bar style selection was reset when switching fields in the form editor.
 - Fixed an issue where checking for updates to inactive add-ons made more requests to the Gravity Forms API than required.
+- Fixed an issue where metadata keys containing SQL-like text could cause errors when filtering or sorting entries.
+- Fixed an issue where the Date field calendar always opens below the input and can be cut off when positioned near the bottom of the viewport.
+- Fixed an issue where the default value of the `--gf-color-primary-rgb` CSS API property does not match the Orbital primary color.
+- Fixed an issue where the page navigation section in the entry list page is misaligned when the number of entries/pages is too large.
+- Fixed sidebar message status styling for Page and Section fields in Compact view.
+- API: Added the [`gform/merge_tag/field_value`](https://docs.gravityforms.com/gform-merge_tag-field_value) JS filter to allow merge tag values to be filtered.
+- API: Updated the Theme Framework CSS API for better consistency.
+- API: Updated the JS merge tag functionality with no known breaking changes.
+- API: Fixed a bug in the Settings API that prevented dependencies from working when they were based on choices in a field map field.
+- API: Fixed a PHP 8.6 deprecation notice for `is_double()` in `GF_Query_Literal::sql()`.
+- API: Fixed an issue where an entry property name was used as a database column name without being validated against the known entry table columns. Credit: Christopher Miller
+- API: Deprecated the [`gform_value_merge_tag`](https://docs.gravityforms.com/gform_value_merge_tag) filter and marked it for removal in Gravity Forms 4.0.
 
 ### 3.2.3 | 2026-11-17
 - Added security enhancements.
-- Added a Large (mobile friendly) input size to the form block style settings for improved accessibility. 
+- Added a Large (mobile friendly) input size to the form block style settings for improved accessibility.
 - Updated the Option field's Product setting to list only Product fields in the same container.
 - Updated to offer updates for inactive official Gravity Forms Add-Ons.
 - Fixed a performance issue that can occur when `Full_Screen_Handler::get_form_for_display()` is called multiple times during a request.

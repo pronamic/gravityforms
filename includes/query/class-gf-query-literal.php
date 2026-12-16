@@ -33,9 +33,9 @@ class GF_Query_Literal {
 
 		if ( is_int( $this->value ) ) {
 			return $wpdb->prepare( '%d', $this->value );
-		} elseif ( is_double( $this->value ) ) {
+		} elseif ( is_float( $this->value ) ) {
 			return $this->value;
-		} elseif ( is_string( $this->value ) || is_float( $this->value ) ) {
+		} elseif ( is_string( $this->value ) ) {
 			return $wpdb->prepare( '%s', $this->value );
 		}
 

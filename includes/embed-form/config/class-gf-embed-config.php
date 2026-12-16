@@ -41,7 +41,7 @@ class GF_Embed_Config extends GF_Config {
 							'default' => 1,
 						),
 						'post_types' => array(
-							'value'   => $this->get_available_post_types(),
+							'value'   => self::get_available_post_types(),
 							'default' => $this->placeholder_post_types(),
 						),
 						'items'      => array(
@@ -91,10 +91,11 @@ class GF_Embed_Config extends GF_Config {
 	 * Get the Post Types data for the Embed UI.
 	 *
 	 * @since 2.6
+	 * @since 3.3.0 Changed to a public static method so the embed endpoints can use the same list.
 	 *
 	 * @return array
 	 */
-	private function get_available_post_types() {
+	public static function get_available_post_types() {
 		$types = array(
 			array(
 				'slug'  => 'page',
@@ -126,7 +127,7 @@ class GF_Embed_Config extends GF_Config {
 	 * @return array
 	 */
 	private function get_items_by_type() {
-		$types = $this->get_available_post_types();
+		$types = self::get_available_post_types();
 		$data  = array();
 		foreach ( $types as $type ) {
 			$slug  = $type['slug'];

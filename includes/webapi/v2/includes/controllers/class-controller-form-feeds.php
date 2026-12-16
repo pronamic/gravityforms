@@ -3,6 +3,7 @@ if ( ! class_exists( 'GFForms' ) ) {
 	die();
 }
 
+GFForms::include_feed_addon_framework();
 
 class GF_REST_Form_Feeds_Controller extends GF_REST_Controller {
 
@@ -70,7 +71,7 @@ class GF_REST_Form_Feeds_Controller extends GF_REST_Controller {
 			return $feeds;
 		}
 
-		return new WP_REST_Response( $feeds, 200 );
+		return new WP_REST_Response( $this->filter_authorized_feeds( $feeds ), 200 );
 	}
 
 	/**
@@ -88,6 +89,11 @@ class GF_REST_Form_Feeds_Controller extends GF_REST_Controller {
 
 		if ( is_wp_error( $feed ) ) {
 			return $feed;
+		}
+
+		$allowed = self::feed_permission_check( $feed['addon_slug'] );
+		if ( is_wp_error( $allowed ) ) {
+			return $allowed;
 		}
 
 		$form_id = $feed['form_id'];
@@ -172,7 +178,53 @@ class GF_REST_Form_Feeds_Controller extends GF_REST_Controller {
 		 */
 		$capability = apply_filters( 'gform_rest_api_capability_post_feeds', 'gravityforms_edit_forms', $request );
 
-		return $this->current_user_can_any( $capability, $request );
+		// Checking generic form edit permission.
+		$allowed = $this->current_user_can_any( $capability, $request );
+		if ( ! $allowed ) {
+			return false;
+		}
+
+		// Checking feed permission.
+		$slug = rgar( $request->get_json_params(), 'addon_slug' );
+		return self::feed_permission_check( $slug );
+	}
+
+	/**
+	 * Removes feeds whose add-on the current user cannot manage.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param array $feeds The feeds to filter.
+	 *
+	 * @return array
+	 */
+	protected function filter_authorized_feeds( $feeds ) {
+		$authorized = array();
+		foreach ( $feeds as $feed ) {
+			if ( GFFeedAddOn::current_user_can_manage_feeds( rgar( $feed, 'addon_slug' ) ) ) {
+				$authorized[] = $feed;
+			}
+		}
+
+		return $authorized;
+	}
+
+	/**
+	 * Returns the permission result for managing feeds for an add-on.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param string $slug The add-on slug.
+	 *
+	 * @return true|WP_Error
+	 */
+	protected static function feed_permission_check( $slug ) {
+		if ( GFFeedAddOn::current_user_can_manage_feeds( $slug ) ) {
+			return true;
+		}
+
+		/* translators: %s: the add-on slug. */
+		return new WP_Error( 'gf_feed_forbidden', sprintf( __( 'You do not have permission to manage feeds for the %s add-on.', 'gravityforms' ), $slug ), array( 'status' => 403 ) );
 	}
 
 	/**
@@ -211,7 +263,6 @@ class GF_REST_Form_Feeds_Controller extends GF_REST_Controller {
 		if ( empty( $addon_slug ) ) {
 			return new WP_Error( 'missing_addon_slug', __( 'Missing add-on slug', 'gravityforms' ), array( 'status' => 400 ) );
 		}
-
 
 		if ( empty( $feed['meta'] ) ) {
 			return new WP_Error( 'missing_feed_meta', __( 'Missing feed meta', 'gravityforms' ), array( 'status' => 400 ) );

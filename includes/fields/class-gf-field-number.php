@@ -355,7 +355,7 @@ class GF_Field_Number extends GF_Field {
 		 * @since 1.9.5
 		 *
 		 * @param bool            $include_thousands_sep If the modifier passed in the merge tag is not 'value', false. Otherwise, true.
-		 * @param GF_Field_Number $this                  An instance of this class.
+		 * @param GF_Field_Number $field                 An instance of this class.
 		 */
 		$include_thousands_sep = apply_filters( 'gform_include_thousands_sep_pre_format_number', $include_thousands_sep, $this );
 

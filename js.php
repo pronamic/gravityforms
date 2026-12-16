@@ -1144,6 +1144,12 @@ console.log( form['fields'] );
 
 		if (window["SetDefaultValues_" + inputType])
 			field = window["SetDefaultValues_" + inputType](field);
+
+		// Same defaults as the range settings: min 0, max 100. Clearing both labels hides them.
+		if ( inputType === 'slider' ) {
+			field.startLabel = '0';
+			field.endLabel = '100';
+		}
 	}
 
 	function GetAdvancedNameFieldInputs(field, prefixHidden, middleHidden, suffixHidden) {
@@ -1713,6 +1719,7 @@ console.log( form['fields'] );
 			date_format_placement_setting: <?php echo json_encode( esc_html__( 'Users can enter a date in the field without using the date picker. Display the date format so they know what is the specified format.', 'gravityforms' ) ); ?>,
 			enable_enhanced_ui_setting: <?php echo json_encode( esc_html__( 'The Enhanced User Interface is not accessible for screen reader users and people who cannot use a mouse.', 'gravityforms' ) ); ?>,
 			label_placement_setting: <?php echo json_encode( esc_html__( 'Hiding the label can make it difficult for users to fill out your form. Please keep the label visible to improve the accessibility of your form.', 'gravityforms' ) ); ?>,
+			hide_slider_value_setting: <?php echo json_encode( esc_html__( 'Hiding the slider value can make it difficult for users to fill out your form.  Please keep the slider value visible to improve the accessibility of your form.', 'gravityforms' ) ); ?>,
 			image_choice_ui_show_label_setting: <?php echo json_encode( esc_html__( 'Hiding the choice labels can make it difficult for users to fill out your form. Please keep the choice labels visible to improve the accessibility of your form.', 'gravityforms' ) ); ?>,
 			submit_type_setting: <?php echo json_encode( esc_html__( 'Image buttons may introduce accessibility problems. If setting an image button, ensure that all text in the image passes color contrast and define alternative text that matches text in the image. If no alternative text is entered, it will default to \'Submit\'.', 'gravityforms' ) ); ?>,
 			next_button_setting: <?php echo json_encode( esc_html__( 'Image buttons may introduce accessibility problems. If setting an image button, ensure that all text in the image passes color contrast and define alternative text that matches text in the image. If no alternative text is entered, it will default to \'Next\'.', 'gravityforms' ) ); ?>,

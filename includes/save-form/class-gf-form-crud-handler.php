@@ -284,13 +284,11 @@ class GF_Form_CRUD_Handler {
 		// Removing movedFields from form meta.
 		unset( $this->form_meta['movedFields'] );
 
-		// Set version of Gravity Forms form was created with.
-		if ( $this->form_id === 0 ) {
-			$this->form_meta['version'] = $gf_forms::$version;
-		}
+		// Set the Gravity Forms version server-side on every save; the posted value must not be trusted.
+		$this->form_meta['version'] = $gf_forms::$version;
 
 		// Sanitize form settings.
-		$this->form_meta = $gf_forms_model::maybe_sanitize_form_settings( $this->form_meta );
+		$this->form_meta = $gf_forms_model::sanitize_settings( $this->form_meta );
 
 		$deleted_fields = $this->get_deleted_fields();
 		unset( $this->form_meta['deletedFields'] );

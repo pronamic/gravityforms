@@ -22,7 +22,7 @@ if ( ! defined( 'GFWEBAPI_API_BASE_URL' ) ) {
 }
 
 if ( class_exists( 'GFForms' ) ) {
-	GFForms::include_addon_framework();
+	GFForms::include_feed_addon_framework();
 
 	class GFWebAPI extends GFAddOn {
 		protected $_version = '1.0';
@@ -1114,6 +1114,20 @@ if ( class_exists( 'GFForms' ) ) {
 		}
 
 		/**
+		 * Stops the request with a 403 response if the status change is not allowed.
+		 *
+		 * @since 3.3.0
+		 *
+		 * @param int   $entry_id The entry ID.
+		 * @param mixed $status   The requested status.
+		 */
+		private function authorize_entry_status_change( $entry_id, $status ) {
+			if ( ! GFCommon::current_user_can_change_entry_status( $entry_id, $status ) ) {
+				$this->die_forbidden();
+			}
+		}
+
+		/**
 		 * Deletes a REST API key from an AJAX request.
 		 *
 		 * @since Unknown
@@ -1322,10 +1336,21 @@ if ( class_exists( 'GFForms' ) ) {
 				$this->die_not_found();
 			}
 
-			$response = false === empty( $feed_ids ) && false === is_array( $feed_ids ) && is_array( $output ) ? array_shift( $output ) : '';
+			$authorized = array();
+			foreach ( $output as $feed ) {
+				if ( GFFeedAddOn::current_user_can_manage_feeds( rgar( $feed, 'addon_slug' ) ) ) {
+					$authorized[] = $feed;
+				}
+			}
+
+			$single_feed = ! empty( $feed_ids ) && ! is_array( $feed_ids );
+			if ( $single_feed && empty( $authorized ) ) {
+				$this->die_forbidden();
+			}
+
+			$response = $single_feed ? array_shift( $authorized ) : '';
 
 			$this->end( 200, $response );
-
 		}
 
 		public function delete_feeds( $feed_ids, $form_id = null ) {
@@ -1342,25 +1367,32 @@ if ( class_exists( 'GFForms' ) ) {
 			$count = 0;
 			if ( empty( $feed_ids ) ) {
 				$feeds = GFAPI::get_feeds( null, $form_id );
-				foreach ( $feeds as $feed ) {
-					$result = GFAPI::delete_feed( $feed['id'] );
-					if ( is_wp_error( $result ) ) {
-						break;
-					}
-					$count ++;
-				}
-			} else {
-				if ( is_array( $feed_ids ) ) {
-					foreach ( $feed_ids as $feed_id ) {
-						$result = GFAPI::delete_feed( $feed_id );
+				if ( ! is_wp_error( $feeds ) ) {
+					foreach ( $feeds as $feed ) {
+						if ( ! GFFeedAddOn::current_user_can_manage_feeds( rgar( $feed, 'addon_slug' ) ) ) {
+							continue;
+						}
+						$result = GFAPI::delete_feed( $feed['id'] );
 						if ( is_wp_error( $result ) ) {
 							break;
 						}
-						$count ++;
+						$count++;
 					}
-				} else {
-					$result = GFAPI::delete_feed( $feed_ids );
-					$count ++;
+				}
+			} else {
+				$ids = is_array( $feed_ids ) ? $feed_ids : array( $feed_ids );
+				foreach ( $ids as $id ) {
+					$feed = GFAPI::get_feed( $id );
+					if ( ! is_wp_error( $feed ) && ! GFFeedAddOn::current_user_can_manage_feeds( rgar( $feed, 'addon_slug' ) ) ) {
+						$this->die_forbidden();
+					}
+				}
+				foreach ( $ids as $feed_id ) {
+					$result = GFAPI::delete_feed( $feed_id );
+					if ( is_wp_error( $result ) ) {
+						break;
+					}
+					$count++;
 				}
 			}
 
@@ -1385,6 +1417,14 @@ if ( class_exists( 'GFForms' ) ) {
 			 */
 			$capability = apply_filters( 'gform_web_api_capability_put_feeds', 'gravityforms_edit_forms' );
 			$this->authorize( $capability );
+
+			$pending = empty( $feed_id ) ? $feed_data : array( array( 'id' => $feed_id ) );
+			foreach ( $pending as $feed ) {
+				$existing = GFAPI::get_feed( rgar( $feed, 'id' ) );
+				if ( ! is_wp_error( $existing ) && ! GFFeedAddOn::current_user_can_manage_feeds( rgar( $existing, 'addon_slug' ) ) ) {
+					$this->die_forbidden();
+				}
+			}
 
 			$count  = 0;
 			$result = array();
@@ -1424,6 +1464,13 @@ if ( class_exists( 'GFForms' ) ) {
 			 */
 			$capability = apply_filters( 'gform_web_api_capability_post_feeds', 'gravityforms_edit_forms' );
 			$this->authorize( $capability );
+
+			foreach ( $feeds as $feed ) {
+				$addon_slug = isset( $feed['addon_slug'] ) ? $feed['addon_slug'] : rgget( 'addon' );
+				if ( ! GFFeedAddOn::current_user_can_manage_feeds( $addon_slug ) ) {
+					$this->die_forbidden();
+				}
+			}
 
 			$feed_ids = array();
 			$result   = array();
@@ -1590,10 +1637,13 @@ if ( class_exists( 'GFForms' ) ) {
 			$entries = array();
 			if ( empty( $entry_id ) ) {
 				foreach ( $data as $entry ) {
+					// An omitted status defaults to active, so this request could restore a trashed entry.
+					$this->authorize_entry_status_change( rgar( $entry, 'id' ), rgar( $entry, 'status' ) );
 					$entries[] = $this->maybe_serialize_list_fields( $entry );
 				}
 				$result = GFAPI::update_entries( $entries );
 			} else {
+				$this->authorize_entry_status_change( $entry_id, rgar( $data, 'status' ) );
 				$entry  = $this->maybe_serialize_list_fields( $data );
 				$result = GFAPI::update_entry( $entry, $entry_id );
 			}
@@ -1651,6 +1701,17 @@ if ( class_exists( 'GFForms' ) ) {
 			$this->authorize( $capability );
 
 			if ( is_array( $property_values ) ) {
+				// The database treats "STATUS" as "status"; reject it before writing any properties.
+				foreach ( $property_values as $key => $property_value ) {
+					if ( 0 === strcasecmp( (string) $key, 'status' ) && 'status' !== $key ) {
+						$this->die_bad_request();
+					}
+				}
+
+				if ( array_key_exists( 'status', $property_values ) ) {
+					$this->authorize_entry_status_change( $entry_id, $property_values['status'] );
+				}
+
 				foreach ( $property_values as $key => $property_value ) {
 					$result = GFAPI::update_entry_property( $entry_id, $key, $property_value );
 					if ( is_wp_error( $result ) ) {
@@ -1710,7 +1771,7 @@ if ( class_exists( 'GFForms' ) ) {
 			 *
 			 * @since 1.9.2
 			 */
-			$capability = apply_filters( 'gform_web_api_capability_put_forms', 'gravityforms_create_form' );
+			$capability = apply_filters( 'gform_web_api_capability_put_forms', 'gravityforms_edit_forms' );
 			$this->authorize( $capability );
 
 			if ( empty( $form_id ) ) {

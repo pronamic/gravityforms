@@ -3,7 +3,7 @@
 Plugin Name: Gravity Forms
 Plugin URI: https://gravityforms.com
 Description: Easily create web forms and manage form entries within the WordPress admin.
-Version: 3.2.3.1
+Version: 3.3.0
 Requires at least: 6.5
 Requires PHP: 7.4
 Author: Gravity Forms
@@ -118,7 +118,7 @@ define(
  *
  * @var string GF_MIN_WP_VERSION_SUPPORT_TERMS The version number
  */
-define( 'GF_MIN_WP_VERSION_SUPPORT_TERMS', '7.0' );
+define( 'GF_MIN_WP_VERSION_SUPPORT_TERMS', '7.1' );
 
 /**
  * Defines the minimum version of PHP that is supported.
@@ -199,6 +199,7 @@ GFCommon::$version = GFForms::$version;
 
 add_action( 'init', array( 'GFForms', 'init' ) );
 add_action( 'init', array( 'GFForms', 'screen_options_filters' ) );
+add_action( 'current_screen', array( 'GFForms', 'maybe_add_screen_help_tab' ) );
 add_action( 'admin_init', array( 'GFForms', 'add_entry_list_filter' ) );
 add_action( 'admin_init', array( 'GFForms', 'initialize_admin_settings' ) );
 add_action( 'gform_preview_init', array( 'GFForms', 'init_preview' ) );
@@ -257,7 +258,7 @@ class GFForms {
 	 *
 	 * @var string $version The version number.
 	 */
-	public static $version = '3.2.3.1';
+	public static $version = '3.3.0';
 
 	/**
 	 * Handles background upgrade tasks.
@@ -341,7 +342,7 @@ class GFForms {
 		$container->add_provider( new \Gravity_Forms\Gravity_Forms\Template_Library\GF_Template_Library_Service_Provider() );
 		$container->add_provider( new \Gravity_Forms\Gravity_Forms\Form_Editor\GF_Form_Editor_Service_Provider() );
 		$container->add_provider( new \Gravity_Forms\Gravity_Forms\Post_Custom_Field_Select\GF_Post_Custom_Field_Select_Service_Provider() );
-		$container->add_provider( new \Gravity_Forms\Gravity_Forms\Splash_Page\GF_Splash_Page_Service_Provider() );
+		$container->add_provider( new \Gravity_Forms\Gravity_Forms\About\GF_About_Service_Provider() );
 		$container->add_provider( new \Gravity_Forms\Gravity_Forms\Query\Batch_Processing\GF_Batch_Operations_Service_Provider() );
 		$container->add_provider( new \Gravity_Forms\Gravity_Forms\Settings\GF_Settings_Service_Provider() );
 		$container->add_provider( new \Gravity_Forms\Gravity_Forms\Author_Select\GF_Author_Select_Service_Provider() );
@@ -412,7 +413,7 @@ class GFForms {
 		require_once GF_PLUGIN_DIR_PATH . 'includes/post-custom-field-select/class-gf-post-custom-field-select-service-provider.php';
 		require_once GF_PLUGIN_DIR_PATH . 'includes/embed-form/class-gf-embed-service-provider.php';
 		require_once GF_PLUGIN_DIR_PATH . 'includes/form-editor/class-gf-form-editor-service-provider.php';
-		require_once GF_PLUGIN_DIR_PATH . 'includes/splash-page/class-gf-splash-page-service-provider.php';
+		require_once GF_PLUGIN_DIR_PATH . 'includes/about/class-gf-about-service-provider.php';
 		require_once GF_PLUGIN_DIR_PATH . 'includes/query/batch-processing/class-gf-batch-operations-service-provider.php';
 		require_once GF_PLUGIN_DIR_PATH . 'includes/save-form/class-gf-save-form-service-provider.php';
 		require_once GF_PLUGIN_DIR_PATH . 'includes/merge-tags/class-gf-merge-tags-service-provider.php';
@@ -756,6 +757,105 @@ class GFForms {
 	}
 
 	/**
+	 * Adds the Help tab on Gravity Forms screens other than the form editor and Add-Ons page.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @return void
+	 */
+	public static function maybe_add_screen_help_tab() {
+		$exclude = [
+			'form_editor',
+			'addons',
+		];
+
+		if ( ! self::is_gravity_page() || in_array( self::get_page(), $exclude ) ) {
+			return;
+		}
+
+		self::add_screen_help_tab();
+	}
+
+	/**
+	 * Registers the Help tab on the current screen.
+	 *
+	 * WordPress prints the Help button only when a help tab is registered.
+	 * The contextual tab list is hidden, and this tab supplies the panel content.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @return void
+	 */
+	public static function add_screen_help_tab() {
+		$screen = get_current_screen();
+		if ( ! $screen ) {
+			return;
+		}
+
+		$screen->add_help_tab(
+			array(
+				'id'      => 'gf_help',
+				'title'   => __( 'Help', 'gravityforms' ),
+				'content' => self::get_screen_help_content(),
+			)
+		);
+	}
+
+	/**
+	 * Returns the markup for the screen Help panel.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @return string
+	 */
+	public static function get_screen_help_content() {
+		$version     = GFCommon::get_major_minor_version();
+		$support_url = GFCommon::get_support_url();
+		$env_handler = self::get_service_container()->get( \Gravity_Forms\Gravity_Forms\Environment_Config\GF_Environment_Config_Service_Provider::GF_ENVIRONMENT_CONFIG_HANDLER );
+
+		// Only add tracking parameters when the environment uses the default support URL.
+		if ( ! $env_handler->has_support_url() ) {
+			$support_url = add_query_arg(
+				array(
+					'utm_campaign' => '58856228-gravity-forms-help-dropdown',
+					'utm_source'   => 'gravity-forms-plugin',
+					'utm_medium'   => 'wp-admin',
+					'utm_content'  => 'support-page',
+				),
+				$support_url
+			);
+		}
+
+		ob_start();
+		?>
+		<div class="gform-screen-help">
+			<header>
+				<h2 class="gform-screen-help__title"><?php esc_html_e( 'Gravity Forms Help', 'gravityforms' ); ?></h2>
+				<p class="gform-screen-help__description"><?php esc_html_e( 'Find resources, get support, and see what\'s new in Gravity Forms.', 'gravityforms' ); ?></p>
+			</header>
+			<div class="gform-screen-help__content">
+				<div class="gform-screen-help__section">
+					<span class="gform-screen-help__icon gform-screen-help__icon--document" aria-hidden="true"><span class="gform-common-icon gform-common-icon--document-text"></span></span>
+					<h3 class="gform-screen-help__section-title"><a href="https://docs.gravityforms.com/?utm_campaign=58856228-gravity-forms-help-dropdown&utm_source=gravity-forms-plugin&utm_medium=wp-admin&utm_content=documentation" target="_blank"><?php esc_html_e( 'Documentation', 'gravityforms' ); ?><span class="screen-reader-text">< <?php esc_html_e( '(opens in a new tab)', 'gravityforms' ); ?></span>&nbsp;<span class="gform-icon gform-icon--external-link" aria-hidden="true"></span></a></h3>
+					<p class="gform-screen-help__section-description"><?php esc_html_e( 'Step-by-step guides and reference materials.', 'gravityforms' ); ?></p>
+				</div>
+				<div class="gform-screen-help__section">
+					<span class="gform-screen-help__icon" aria-hidden="true"><span class="gform-icon gform-icon--support"></span></span>
+					<h3 class="gform-screen-help__section-title"><a href="<?php echo esc_url( $support_url ); ?>" target="_blank"><?php esc_html_e( 'Support', 'gravityforms' ); ?><span class="screen-reader-text">< <?php esc_html_e( '(opens in a new tab)', 'gravityforms' ); ?></span>&nbsp;<span class="gform-icon gform-icon--external-link" aria-hidden="true"></span></a></h3>
+					<p class="gform-screen-help__section-description"><?php esc_html_e( 'Get help from our support team.', 'gravityforms' ); ?></p>
+				</div>
+				<div class="gform-screen-help__section">
+					<span class="gform-screen-help__icon" aria-hidden="true"><span class="gform-icon gform-icon--sparkle"></span></span>
+					<h3 class="gform-screen-help__section-title"><a href="<?php echo esc_url( admin_url( 'admin.php?page=gf_about' ) ); ?>" target="_blank"><?php esc_html_e( 'What\'s New in Gravity Forms ', 'gravityforms' ); ?><?php echo esc_html( $version ); ?><span class="screen-reader-text">< <?php esc_html_e( '(opens in a new tab)', 'gravityforms' ); ?></span>&nbsp;<span class="gform-icon gform-icon--external-link" aria-hidden="true"></span></a></h3>
+					<p class="gform-screen-help__section-description"><?php esc_html_e( 'Explore the latest features, improvements, and fixes.', 'gravityforms' ); ?></p>
+				</div>
+			</div>
+		</div>
+		<?php
+		return ob_get_clean();
+	}
+
+	/**
 	 * Add the appropriate filter if necessary on the entry list page.
 	 *
 	 * @since  2.5
@@ -1025,7 +1125,15 @@ class GFForms {
 			require_once( 'common.php' );
 		}
 
-		return GFCommon::check_update( $update_plugins_option, true );
+		static $force_checked = false;
+
+		$use_cache = true;
+		if ( ! $force_checked && rgget( 'force-check' ) == 1 ) {
+			$use_cache     = false;
+			$force_checked = true;
+		}
+
+		return GFCommon::check_update( $update_plugins_option, $use_cache );
 	}
 
 	/**
@@ -1184,6 +1292,7 @@ class GFForms {
 			'gf_settings'                => array(),
 			'gf_export'                  => array(),
 			'gf_help'                    => array(),
+			'gf_about'                   => array( 'gform_admin', 'gform_settings', 'gform_admin_icons' ),
 			'gf_system_status'			 => array( 'thickbox' ),
 		);
 
@@ -1317,6 +1426,7 @@ class GFForms {
 			'gf_settings'                => array( 'gform_gravityforms_admin' ),
 			'gf_export'                  => array( 'gform_form_admin', 'gform_field_filter', 'gform_gravityforms_admin' ),
 			'gf_help'                    => array( 'gform_gravityforms_admin' ),
+			'gf_about'                   => array( 'gform_gravityforms_admin' ),
 			'gf_system_status'           => array(
 				'gform_system_report_clipboard',
 				'thickbox',
@@ -1837,7 +1947,7 @@ class GFForms {
 
 		// Gravity Forms pages
 		$current_page   = self::get_page_query_arg();
-		$gf_pages       = array( 'gf_edit_forms', 'gf_new_form', 'gf_entries', 'gf_settings', 'gf_export', 'gf_help', 'gf_addons', 'gf_system_status' );
+		$gf_pages       = array( 'gf_edit_forms', 'gf_new_form', 'gf_entries', 'gf_settings', 'gf_export', 'gf_help', 'gf_addons', 'gf_system_status', 'gf_about' );
 		$gf_addon_pages = array( 'gravityformscoupons' );
 
 		return in_array( $current_page, array_merge( $gf_pages, $gf_addon_pages ) );
@@ -1951,6 +2061,11 @@ class GFForms {
 		add_submenu_page( $parent_menu['name'], __( 'System Status - Gravity Forms', 'gravityforms' ), __( 'System Status', 'gravityforms' ), $has_full_access ? 'gform_full_access' : 'gravityforms_system_status', 'gf_system_status', array(
 			'GFForms',
 			'system_status'
+		) );
+
+		add_submenu_page( $parent_menu['name'], __( 'About - Gravity Forms', 'gravityforms' ), __( 'About', 'gravityforms' ), $has_full_access ? 'gform_full_access' : $min_cap, 'gf_about', array(
+			'GFForms',
+			'about_page'
 		) );
 
 		add_submenu_page( $parent_menu['name'], __( 'Help - Gravity Forms', 'gravityforms' ), __( 'Help', 'gravityforms' ), $has_full_access ? 'gform_full_access' : $min_cap, 'gf_help', array(
@@ -2704,13 +2819,33 @@ class GFForms {
 		$valid_key    = rgar( $license_info, 'is_valid_key' );
 		$status       = rgar( $license_info, 'status' );
 		$is_available = rgar( $version_info, 'is_available', false );
+		$has_package  = ! empty( rgar( $version_info, 'url' ) );
 
 		if ( 'valid_key' === $status ) {
 			$status = '';
 		}
 
-		// Display the message only for a multisite network. A single site install doesn't need it (WP handles it).
-		if ( ( is_multisite() && ! is_network_admin() ) && version_compare( $version, rgar( $version_info, 'version' ), '<' ) ) {
+		$gfpage = GFForms::get_page();
+
+		if ( $valid_key && ! $has_package && 'updates' !== $gfpage && version_compare( $version, rgar( $version_info, 'version' ), '<' ) ) {
+			$changelog_nonce = wp_create_nonce( 'gf_get_changelog' );
+			$changelog_url   = self_admin_url( 'admin-ajax.php?action=gf_get_changelog&plugin=' . $slug . '&_wpnonce=' . $changelog_nonce . '&TB_iframe=true&width=640&height=808' );
+
+			$messages[] = sprintf(
+				/* translators: 1: plugin name, 2: open <a> tag, 3: version number, 4: close </a> tag */
+				esc_html__( 'There is a new version of %1$s available. %2$sView version %3$s details%4$s. ', 'gravityforms' ),
+				rgar( $plugin_data, 'Name' ),
+				sprintf(
+					/* translators: 1: plugin name, 2: version number, 3: changelog URL */
+					__( '<a class="thickbox open-plugin-details-modal" aria-label="View %1$s version %2$s details" href="%3$s">', 'gravityforms' ),
+					rgar( $plugin_data, 'Name' ),
+					rgar( $version_info, 'version' ),
+					$changelog_url
+				),
+				rgar( $version_info, 'version' ),
+				'</a>'
+			);
+		} elseif ( ( is_multisite() && ! is_network_admin() ) && version_compare( $version, rgar( $version_info, 'version' ), '<' ) ) {
 			$changelog_nonce = wp_create_nonce( 'gf_get_changelog' );
 			$changelog_url   = self_admin_url( 'admin-ajax.php?action=gf_get_changelog&plugin=' . $slug . '&_wpnonce=' . $changelog_nonce . '&TB_iframe=true&width=640&height=808' );
 
@@ -2784,7 +2919,6 @@ class GFForms {
 		}
 
 		// WordPress handles the update text on the Plugins page but we still need to get it for the updates page.
-		$gfpage = GFForms::get_page();
 		if ( 'updates' === $gfpage ) {
 			if ( $valid_key && version_compare( $version, rgar( $version_info, 'version' ), '<' ) ) {
 				$changelog_nonce = wp_create_nonce( 'gf_get_changelog' );
@@ -2794,7 +2928,7 @@ class GFForms {
 				// translators: The plugin name.
 				$messages[] = sprintf( esc_html__( 'There is a new version of %s available. ', 'gravityforms' ), rgar( $plugin_data, 'Name' ) );
 
-				if ( rgar( $version_info, 'is_minimum_requirements_blocked' ) || ! $is_available || ! current_user_can( 'update_plugins' ) ) {
+				if ( rgar( $version_info, 'is_minimum_requirements_blocked' ) || ! $is_available || ! $has_package || ! current_user_can( 'update_plugins' ) ) {
 					$messages[] = sprintf(
 						// translators: %1$s: Opening a tag, %2$s: Version.  %3$s: Closing a tag.
 						esc_html__( '%1$sView version %2$s details %3$s.', 'gravityforms' ),
@@ -3634,6 +3768,7 @@ class GFForms {
 	 *   export_form
 	 *   import_form
 	 *   updates
+	 *   about
 	 */
 	public static function get_page() {
 		$page = self::get_page_query_arg();
@@ -3720,6 +3855,10 @@ class GFForms {
 
 		if ( $page == 'gf_system_status' ) {
 			return rgget( 'subview' ) === 'updates' ? 'updates' : 'system_status';
+		}
+
+		if ( $page == 'gf_about' ) {
+			return 'about';
 		}
 
 		if ( defined( 'DOING_AJAX' ) && DOING_AJAX && ( ( isset( $_POST['form_id'] ) && rgpost( 'action' ) === 'rg_select_export_form' ) || ( isset( $_POST['export_form'] ) && rgpost( 'action' ) === 'gf_process_export' ) ) ) { //phpcs:ignore WordPress.Security.NonceVerification.Missing
@@ -3855,6 +3994,23 @@ class GFForms {
 		require_once( GFCommon::get_base_path() . '/includes/system-status/class-gf-system-report.php' );
 		require_once( GFCommon::get_base_path() . '/includes/system-status/class-gf-update.php' );
 		GF_System_Status::system_status_page();
+	}
+
+	/**
+	 * Displays the About page.
+	 *
+	 * Available to anyone who can see the Help dropdown.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @return void
+	 */
+	public static function about_page() {
+		if ( ! GFCommon::current_user_can_any( GFCommon::all_caps() ) ) {
+			wp_die( esc_html__( 'You do not have sufficient permissions to access this page.', 'gravityforms' ) );
+		}
+
+		self::get_service_container()->get( \Gravity_Forms\Gravity_Forms\About\GF_About_Service_Provider::ABOUT_PAGE )->render();
 	}
 
 	/**
@@ -4698,14 +4854,25 @@ class GFForms {
 	 * @access public
 	 *
 	 * @uses GFFormsModel::update_entry_property()
+	 * @uses GFCommon::current_user_can_change_entry_status()
 	 */
 	public static function update_lead_property() {
 		check_ajax_referer( 'rg_update_lead_property', 'rg_update_lead_property' );
-		if ( GFCommon::current_user_can_any( 'gravityforms_edit_entries' ) ) {
-			GFFormsModel::update_entry_property( rgpost( 'lead_id' ), rgpost( 'name' ), rgpost( 'value' ) );
-		} else {
+
+		$lead_id = rgpost( 'lead_id' );
+		$name    = rgpost( 'name' );
+		$value   = rgpost( 'value' );
+
+		if ( ! GFCommon::current_user_can_any( 'gravityforms_edit_entries' ) || ( 'status' === $name && ! GFCommon::current_user_can_change_entry_status( $lead_id, $value ) ) ) {
 			wp_die( -1, 403 );
 		}
+
+		// Reject names such as "STATUS", which the database treats as "status".
+		if ( is_string( $name ) && 0 === strcasecmp( $name, 'status' ) && 'status' !== $name ) {
+			wp_die( -1, 400 );
+		}
+
+		GFFormsModel::update_entry_property( $lead_id, $name, $value );
 	}
 
 	/**
@@ -4734,7 +4901,16 @@ class GFForms {
 
 		switch ( $status ) {
 			case 'unspam':
-				GFFormsModel::restore_entry_status( $lead_id );
+				if ( 'active' === rgar( $entry, 'status' ) ) {
+					break;
+				}
+
+				// Check the status that restore_entry_status() will restore.
+				$previous_status = gform_get_meta( $lead_id, 'previous_status' );
+				$new_status      = false === $previous_status ? 'active' : $previous_status;
+				if ( GFCommon::current_user_can_change_entry_status( $entry, $new_status ) ) {
+					GFFormsModel::restore_entry_status( $lead_id );
+				}
 				break;
 
 			case 'restore':
@@ -4756,7 +4932,9 @@ class GFForms {
 				break;
 
 			default :
-				GFFormsModel::change_entry_status( $lead_id, $status );
+				if ( GFCommon::current_user_can_change_entry_status( $entry, $status ) ) {
+					GFFormsModel::change_entry_status( $lead_id, $status );
+				}
 				break;
 		}
 		require_once( 'entry_list.php' );

@@ -57,7 +57,12 @@ class GF_License_Statuses {
 				'<a href="https://account.gravity.com/?utm_source=gf-admin&utm_medium=account-link-revoked&utm_campaign=license-enforcement" target="_blank">',
 				'<span class="screen-reader-text">' . esc_html__( '(opens in a new tab)', 'gravityforms' ) . '</span>&nbsp;<span class="gform-icon gform-icon--external-link" aria-hidden="true"></span></a>'
 			),
-			self::MAX_SITES_EXCEEDED    => __( 'The license key has already been activated on its maximum number of sites; please upgrade your license. ', 'gravityforms' ),
+			self::MAX_SITES_EXCEEDED    => sprintf(
+				/* translators: %1$s and %2$s are link tag markup */
+				__( 'The license key has been activated on too many sites; please upgrade your license or revoke the additional sites in your %1$sGravity Account%2$s to receive access to upgrades and support. ', 'gravityforms' ),
+				'<a href="https://account.gravity.com/?utm_source=gf-admin&utm_medium=account-link-max-sites&utm_campaign=license-enforcement" target="_blank">',
+				'<span class="screen-reader-text">' . esc_html__( '(opens in a new tab)', 'gravityforms' ) . '</span>&nbsp;<span class="gform-icon gform-icon--external-link" aria-hidden="true"></span></a>'
+			),
 			self::MULTISITE_NOT_ALLOWED => __( 'The license key does not support multisite installations. Please use a different license. ', 'gravityforms' ),
 			self::EXPIRED_LICENSE_KEY   => sprintf(
 				/* translators: %1s and %2s are link tag markup */

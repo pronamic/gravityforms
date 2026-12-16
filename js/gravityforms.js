@@ -1794,37 +1794,32 @@ function gformInitCurrencyFormatFields(fieldList){
 var GFMergeTag = function() {
 	/**
      * Gets the merge tag value for the specified input Id
+	 * 
+	 * @deprecated Use gform.mergeTags.getFieldValue() instead.
+	 *
+	 * @remove-in 4.0
+	 * 
 	 * @param formId  The current form Id
 	 * @param inputId The input Id to get the merge tag from. This could be a field id (i.e. 1) or a specific input Id for multi-input fields (i.e. 1.2)
 	 * @param modifier The merge tag modifier to be used. i.e. value, currency, price, etc...
-	 * @returns       Returns a string containing the merge tag value for the specified input Id
-     * @remove-in 4.0
-	 * @deprecated Use gform.mergeTags.getFieldValue() instead.
+	 
+	* @returns       Returns a string containing the merge tag value for the specified input Id
 	 */
 	GFMergeTag.getMergeTagValue = function( formId, inputId, modifier ) {
-
-		const mergeTagInfo = gform.mergeTags.getMergeTagInfo( formId, inputId, modifier );
-
-		if ( ! mergeTagInfo.isVisible ) {
-			return '';
-		}
-
-		const inputForFilter = jQuery( mergeTagInfo.input );
-		let value = window.gform.applyFilters( 'gform_value_merge_tag_' + formId + '_' + mergeTagInfo.fieldId, false, inputForFilter, mergeTagInfo.modifier );
-		if ( value !== false ) {
-			return value;
-		}
-
-		return gform.mergeTags.getFieldValue( formId, inputId, modifier, mergeTagInfo );
+		return gform.mergeTags.getFieldValue( formId, inputId, modifier );
 	}
 
 	/**
      * Parses the specified text for merge tags, and replaces all of them with the appropriate merge tag values. Returns the resulting string
+	 * 
+	 * @deprecated Use gform.mergeTags.replaceMergeTags() instead.
+	 * 
+	 * @remove-in 4.0
+	 * 
 	 * @param formId    The current form Id
 	 * @param text      The text containing merge tags
+	 * 
 	 * @returns         Retuns the original "text" strings with all merge tags replaced with the appropriate merge tag values
-     * @remove-in 4.0
-	 * @deprecated Use gform.mergeTags.replaceMergeTags() instead.
 	 */
 	GFMergeTag.replaceMergeTags = function( formId, text ) {
 		return gform.mergeTags.replaceMergeTags( formId, text );
@@ -1841,12 +1836,14 @@ var GFMergeTag = function() {
 	/**
      * Parses the merge tags in the specified text and returns an array of all the matched merge tags
 	 *
+	 * @deprecated Use gform.mergeTags.parseMergeTags() instead.
+	 * 
+	 * @remove-in 4.0
+	 * 
 	 * @param text  The text with merge tags to be parsed
 	 * @param regEx The regular expression to be used to parse for merge tags.
 	 *
 	 * @returns Returns an array with all the merge tags that were matched in the original text
-	 * @deprecated Use gform.mergeTags.parseMergeTags() instead.
-     * @remove-in 4.0
 	 */
 	GFMergeTag.parseMergeTags = function( text, regEx ) {
 		return gform.mergeTags.parseMergeTags( text, regEx );

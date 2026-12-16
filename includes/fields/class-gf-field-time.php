@@ -511,24 +511,6 @@ class GF_Field_Time extends GF_Field {
 	}
 
 	/**
-	 * Returns a JS script to be rendered in the front end of the form.
-	 *
-	 * @param array $form The Form Object
-	 *
-	 * @return string Returns a JS script to be processed in the front end.
-	 */
-	public function get_form_inline_script_on_page_render( $form ) {
-
-		//Only return merge tag script if form supports JS merge tags
-		if ( ! GFFormDisplay::has_js_merge_tag( $form ) ) {
-			return '';
-		}
-
-		return "gform.addFilter( 'gform_value_merge_tag_{$form['id']}_{$this->id}', function( value, input, modifier ) { if( modifier === 'label' ) { return false; } var ampm = input.length == 3 ? ' ' + jQuery(input[2]).val() : ''; return jQuery(input[0]).val() + ':' + jQuery(input[1]).val() + ' ' + ampm; } );";
-
-	}
-
-	/**
 	 * Returns the scripts to be included for this field type in the form editor.
 	 *
 	 * @since 2.6

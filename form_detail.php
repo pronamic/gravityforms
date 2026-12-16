@@ -502,7 +502,7 @@ class GFFormDetail {
 										<?php esc_html_e( 'Progress Bar Style', 'gravityforms' ); ?>
 										<?php gform_tooltip( 'form_percentage_style' ); ?>
 									</label>
-									<select id="percentage_style" onchange="TogglePercentageStyle();">
+									<select id="percentage_style" onchange="SetPercentageStyle(this.value);">
 										<option value="blue">  <?php esc_html_e( 'Blue', 'gravityforms' ); ?>  </option>
 										<option value="gray">  <?php esc_html_e( 'Gray', 'gravityforms' ); ?>  </option>
 										<option value="green">  <?php esc_html_e( 'Green', 'gravityforms' ); ?>  </option>
@@ -616,6 +616,16 @@ class GFFormDetail {
 								<input type="checkbox" id="show_repeater_row_label" onclick="ToggleRepeaterRowLabel();" onkeypress="ToggleRepeaterRowLabel();"/>
 								<label for="show_repeater_row_label" class="inline"><?php esc_html_e( 'Show Row Label', 'gravityforms' ); ?></label>
 
+							</li>
+							<li class="slider_ends_setting field_setting">
+								<label for="field_slider_start_label" class="section_label">
+									<?php esc_html_e( 'Slider Start Label', 'gravityforms' ); ?>
+								</label>
+								<input type="text" id="field_slider_start_label" autocomplete="off" onchange="SetFieldProperty('startLabel', this.value); RefreshSelectedFieldPreview();"/>
+								<label for="field_slider_end_label" class="section_label">
+									<?php esc_html_e( 'Slider End Label', 'gravityforms' ); ?>
+								</label>
+								<input type="text" id="field_slider_end_label" autocomplete="off" onchange="SetFieldProperty('endLabel', this.value); RefreshSelectedFieldPreview();"/>
 							</li>
 							<li class="submit_type_setting field_setting">
 								<fieldset>
@@ -1908,7 +1918,7 @@ class GFFormDetail {
 									<?php esc_html_e( 'Number Format', 'gravityforms' ); ?>
 									<?php gform_tooltip( 'form_field_number_format' ); ?>
 								</label>
-								<select id="field_number_format" onchange="SetFieldProperty('numberFormat', this.value);jQuery('.field_calculation_rounding').toggle(this.value != 'currency');">
+								<select id="field_number_format" onchange="SetFieldProperty('numberFormat', this.value);jQuery('.field_calculation_rounding').toggle(this.value != 'currency');if ( GetSelectedField().type === 'slider' ) { RefreshSelectedFieldPreview(); }">
 									<option value="decimal_dot">9,999.99</option>
 									<option value="decimal_comma">9.999,99</option>
 									<option value="currency"><?php esc_html_e( 'Currency', 'gravityforms' ) ?></option>
@@ -2116,6 +2126,14 @@ class GFFormDetail {
 									</div>
 								</fieldset>
                             </li>
+
+                            <li class="step_size_setting field_setting">
+                            	<label for="field_step_size" class="section_label">
+                            		<?php esc_html_e( 'Step Size', 'gravityforms' ); ?>
+                            		<?php gform_tooltip( 'form_field_slider_step_size' ); ?>
+								</label>
+								<input type="number" id="field_step_size" autocomplete="off" placeholder="1" onchange="SetFieldProperty('stepSize', this.value); RefreshSelectedFieldPreview();" />
+							</li>
 
 							<?php
 							do_action( 'gform_field_standard_settings', 1550, $form_id );
@@ -2378,6 +2396,14 @@ class GFFormDetail {
 									<?php gform_tooltip( 'form_field_validation_message' ); ?>
 								</label>
 								<input type="text" id="field_error_message" autocomplete="off"/>
+							</li>
+
+							<li class="hide_slider_value_setting field_setting">
+								<input type="checkbox" id="field_hide_slider_value" onclick="SetFieldProperty('hideSliderValue', this.checked); RefreshSelectedFieldPreview();" onkeypress="SetFieldProperty('hideSliderValue', this.checked);"/>
+								<label for="field_hide_slider_value" class="inline">
+									<?php esc_html_e( 'Hide Slider Value', 'gravityforms' ); ?>
+									<?php gform_tooltip( 'form_field_slider_show_value' ); ?>
+								</label>
 							</li>
 
 							<?php
@@ -3335,7 +3361,7 @@ class GFFormDetail {
 		$field->sanitize_settings();
 		$form_id          = absint( $_POST['formId'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.InputNotValidated
 		$form             = GFFormsModel::get_form_meta( $form_id );
-		$form             = GFFormsModel::maybe_sanitize_form_settings( $form );
+		$form             = GFFormsModel::sanitize_settings( $form );
 
 		require_once( GFCommon::get_base_path() . '/form_display.php' );
 		$field_content = GFFormDisplay::get_field( $field, '', true, $form );

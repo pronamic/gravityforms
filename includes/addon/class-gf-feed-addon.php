@@ -122,6 +122,24 @@ abstract class GFFeedAddOn extends GFAddOn {
 	}
 
 	/**
+	 * Determines whether the current user may manage feeds for an add-on.
+	 *
+	 * Uses the add-on's form settings capability. An unknown or inactive slug is allowed only for users with gform_full_access.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param string $slug The add-on slug.
+	 *
+	 * @return bool
+	 */
+	public static function current_user_can_manage_feeds( $slug ) {
+		$addon        = GFAddOn::get_addon_by_slug( $slug );
+		$capabilities = $addon ? $addon->get_form_settings_capabilities() : array();
+
+		return (bool) GFCommon::current_user_can_any( $capabilities );
+	}
+
+	/**
 	 * Attaches any filters or actions needed to bootstrap the addon.
 	 *
 	 * @since 2.5.2
@@ -2361,6 +2379,25 @@ abstract class GFFeedAddOn extends GFAddOn {
 
 		$settings_label = sprintf( __( '%s Settings', 'gravityforms' ), $this->get_short_title() );
 		$settings_link  = sprintf( '<a href="%s">%s</a>', esc_url( $this->get_plugin_settings_url() ), $settings_label );
+
+		$feed_id = rgget( 'fid' );
+		if ( ! rgblank( $feed_id ) ) {
+			if ( absint( $feed_id ) > 0 ) {
+				/* Translators: %s: Link to the add-on settings page. */
+				return sprintf( __( 'To view or edit this feed, you must configure your %s.', 'gravityforms' ), $settings_link );
+			}
+
+			/* Translators: %s: Link to the add-on settings page. */
+			return sprintf( __( 'To create a feed, you must configure your %s.', 'gravityforms' ), $settings_link );
+		}
+
+		$form_id = absint( rgget( 'id' ) );
+		$feeds   = $form_id ? $this->get_feeds( $form_id ) : array();
+
+		if ( ! empty( $feeds ) ) {
+			/* Translators: 1: Add-on short title (e.g. Stripe), 2: Link to the add-on settings page. */
+			return sprintf( __( 'There are configured %1$s feeds, but you must configure your %2$s to view or edit them.', 'gravityforms' ), esc_html( $this->get_short_title() ), $settings_link );
+		}
 
 		return sprintf( __( 'To get started, please configure your %s.', 'gravityforms' ), $settings_link );
 

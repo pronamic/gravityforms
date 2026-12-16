@@ -533,12 +533,32 @@ function InitializeFieldSettings(){
 		});
 
 	jQuery('#field_range_min').on('input propertychange', function(){
+		var field = GetSelectedField();
+		var previousRange = field ? field.rangeMin : '';
 		SetFieldProperty('rangeMin', this.value);
+		if ( field && field.type === 'slider' ) {
+			SyncSliderEndLabelWithRange( 'startLabel', 'rangeMin', previousRange, this.value );
+			RefreshSelectedFieldPreview();
+		}
 	});
 
 	jQuery('#field_range_max').on('input propertychange', function(){
+		var field = GetSelectedField();
+		var previousRange = field ? field.rangeMax : '';
 		SetFieldProperty('rangeMax', this.value);
+		if ( field && field.type === 'slider' ) {
+			SyncSliderEndLabelWithRange( 'endLabel', 'rangeMax', previousRange, this.value );
+			RefreshSelectedFieldPreview();
+		}
 	});
+
+	jQuery( '#field_hide_slider_value' ).on( 'change', function() {
+		if ( this.checked ) {
+			SetFieldAccessibilityWarning( 'hide_slider_value_setting', 'above' );
+		} else {
+			ResetFieldAccessibilityWarning( 'hide_slider_value_setting' );
+		}
+	} );
 
 	jQuery('#field_calculation_formula').on('input propertychange', function(){
 		SetFieldProperty('calculationFormula', this.value.trim());
@@ -789,6 +809,34 @@ function LoadFieldSettings() {
 	jQuery("#field_css_class").val(field.cssClass == undefined ? "" : field.cssClass);
 	jQuery("#field_range_min").val(field.rangeMin == undefined || field.rangeMin === false ? "" : field.rangeMin);
 	jQuery("#field_range_max").val(field.rangeMax == undefined || field.rangeMax === false ? "" : field.rangeMax);
+
+	// Set placeholders for slider field only
+	if (field.type === 'slider') {
+		jQuery("#field_range_min").attr('placeholder', '0');
+		jQuery("#field_range_max").attr('placeholder', '100');
+
+		jQuery("#field_step_size").val(field.stepSize == undefined ? "1" : field.stepSize);
+		var shouldHideSliderValue = !! field.hideSliderValue;
+		if ( typeof field.hideSliderValue === 'undefined' ) {
+			SetFieldProperty( 'hideSliderValue', false );
+		}
+		jQuery( '#field_hide_slider_value' ).prop( 'checked', shouldHideSliderValue );
+		if ( shouldHideSliderValue ) {
+			SetFieldAccessibilityWarning( 'hide_slider_value_setting', 'below' );
+		} else {
+			ResetFieldAccessibilityWarning( 'hide_slider_value_setting' );
+		}
+
+		jQuery( '#field_slider_start_label' ).val( field?.startLabel || '' );
+		jQuery( '#field_slider_end_label' ).val( field?.endLabel || '' );
+	} else {
+		jQuery("#field_range_min").removeAttr('placeholder');
+		jQuery("#field_range_max").removeAttr('placeholder');
+		jQuery("#field_step_size").val('');
+		jQuery( '#field_hide_slider_value' ).prop( 'checked', false );
+		ResetFieldAccessibilityWarning( 'hide_slider_value_setting' );
+		jQuery( '#field_slider_start_label, #field_slider_end_label' ).val( '' );
+	}
 	jQuery("#field_name_format").val(field.nameFormat);
 	jQuery('#field_force_ssl').prop('checked', field.forceSSL ? true : false);
 	jQuery("#select_all_text").val(field.selectAllText);
@@ -1601,7 +1649,7 @@ function SetBasePrice(number){
 	jQuery("#field_base_price").val(price);
 
 	SetFieldProperty('basePrice', price);
-	jQuery(".field_selected .ginput_product_price, .field_selected .ginput_shipping_price").html(price);
+	jQuery(".field_selected .ginput_product_price, .field_selected .ginput_shipping_price").html(price).val(price);
 	jQuery(".field_selected .ginput_amount").val(price);
 }
 
@@ -3530,6 +3578,15 @@ function TogglePercentageStyle( isInit ){
 	}
 }
 
+function SetPercentageStyle( style ) {
+    if ( ! form.pagination ) {
+        form.pagination = {};
+    }
+
+    form.pagination.style = style;
+    TogglePercentageStyle();
+}
+
 function TogglePercentageConfirmationText( isInit ){
 
 	if(jQuery("#percentage_confirmation_display").is(":checked")){
@@ -5101,6 +5158,33 @@ function IndexOf(ary, item){
 			return i;
 
 	return -1;
+}
+
+function GetSliderRangeDefault( value, fallback ) {
+	if ( value == undefined || value === '' || value === false ) {
+		return fallback;
+	}
+
+	return String( value );
+}
+
+function SyncSliderEndLabelWithRange( labelProperty, rangeProperty, previousRange, nextRange ) {
+	var field = GetSelectedField();
+	if ( ! field || field.type !== 'slider' ) {
+		return;
+	}
+
+	var fallback = rangeProperty === 'rangeMin' ? '0' : '100';
+	var label = String( field[ labelProperty ] );
+	var previousDefault = GetSliderRangeDefault( previousRange, fallback );
+	// Still the original 0/100 default, or still mirroring the current range.
+	if ( label !== previousDefault && label !== fallback ) {
+		return;
+	}
+
+	var nextDefault = GetSliderRangeDefault( nextRange, fallback );
+	SetFieldProperty( labelProperty, nextDefault );
+	jQuery( labelProperty === 'startLabel' ? '#field_slider_start_label' : '#field_slider_end_label' ).val( nextDefault );
 }
 
 function ToggleCalculationOptions(isEnabled, field) {

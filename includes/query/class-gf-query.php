@@ -85,11 +85,6 @@ class GF_Query {
 	private $timer = 0.0;
 
 	/**
-	 * @var array An array of inferred joins used by _join_infer().
-	 */
-	private $_inferred_joins = array();
-
-	/**
 	 * @const null Nothing.
 	 */
 	const NOOP = null;
@@ -832,10 +827,12 @@ class GF_Query {
 		/**
 		 * JOIN.
 		 */
-		$joins = $this->_prime_joins(
-			$this->_join_generate( $this->joins ),
-			$this->_join_infer( $this->where ),
-			$this->_join_infer_orders( $this->where, $this->order )
+		$joins = $this->render_joins(
+			$this->prepare_joins(
+				$this->build_explicit_joins( $this->joins ),
+				$this->build_where_joins( $this->where ),
+				$this->build_order_joins( $this->where, $this->order )
+			)
 		);
 		$join = count( $joins ) ? 'LEFT JOIN ' . implode( ' LEFT JOIN ', $joins ) : '';
 
@@ -1047,9 +1044,23 @@ class GF_Query {
 	 * @return string[] The individual JOIN statements.
 	 */
 	public function _join_generate( $joins ) {
+		return $this->render_joins( $this->build_explicit_joins( $joins ) );
+	}
+
+	/**
+	 * Builds explicit joins without flattening their predicates into SQL.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param array $joins Pairs of columns passed to join().
+	 *
+	 * @return array Structured joins.
+	 */
+	private function build_explicit_joins( $joins ) {
 		global $wpdb;
 
 		$_joins = array();
+		$explicit_aliases = array();
 
 		foreach ( $joins as $join ) {
 			list( $on, $column ) = $join;
@@ -1082,10 +1093,14 @@ class GF_Query {
 				/**
 				 * Make sure a WHERE clause exists on meta fields.
 				 */
-				$conditions[] = $wpdb->prepare( sprintf( '`%s`.`meta_key` = %%s', $alias_on ), $on->field_id ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber
+				$conditions[] = $this->join_predicate(
+					$wpdb->prepare( sprintf( '`%s`.`meta_key` = %%s', $alias_on ), $on->field_id ), // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber
+					array( $alias_on ),
+					true
+				);
 			}
 
-			$conditions[] = sprintf( '`%s`.`form_id` = %d', $alias_on, $on->source );
+			$conditions[] = $this->join_predicate( sprintf( '`%s`.`form_id` = %d', $alias_on, $on->source ), array( $alias_on ) );
 
 			/**
 			 * Join to on an entry table.
@@ -1118,16 +1133,41 @@ class GF_Query {
 				/**
 				 * Make sure the initial join exists.
 				 */
-				$_joins = array_merge( $this->_join_infer( $meta_condition ), $_joins );
+				$inferred = $this->build_where_joins( $meta_condition );
+				foreach ( $inferred as &$inferred_join ) {
+					$inferred_join['inferred'] = true;
+				}
+				unset( $inferred_join );
+				$_joins = array_merge( $inferred, $_joins );
 			}
 
-			array_unshift( $conditions, sprintf( '`%s`.`%s` = `%s`.`%s`', $alias_on, $column_on, $equals_table, $equals_column ) );
+			array_unshift(
+				$conditions,
+				$this->join_predicate(
+					sprintf( '`%s`.`%s` = `%s`.`%s`', $alias_on, $column_on, $equals_table, $equals_column ),
+					array( $alias_on, $equals_table )
+				)
+			);
 
-			$_joins[] = sprintf( '`%s` AS `%s` ON %s', $table_on, $alias_on,
-				( count( $conditions ) > 1 ) ? '(' . implode( ' AND ', $conditions ) . ')' : implode( ' AND ', $conditions ) );
+			$_joins[]           = array(
+				'table'      => $table_on,
+				'alias'      => $alias_on,
+				'source'     => $on->source,
+				'conditions' => $conditions,
+			);
+			$explicit_aliases[] = $alias_on;
 		}
 
-		return $_joins;
+		// A metadata alias joined explicitly must not also require the provisional
+		// entry-table relationship inferred when it appeared on another join's RHS.
+		return array_values(
+			array_filter(
+				$_joins,
+				function ( $join ) use ( $explicit_aliases ) {
+					return empty( $join['inferred'] ) || ! in_array( $join['alias'], $explicit_aliases, true );
+				}
+			)
+		);
 	}
 
 	/**
@@ -1140,10 +1180,23 @@ class GF_Query {
 	 * @return string[] The individual JOIN statements.
 	 */
 	public function _join_infer( $condition ) {
-		$this->_inferred_joins = array();
+		return array_values( array_unique( $this->render_joins( $this->build_where_joins( $condition ) ) ) );
+	}
+
+	/**
+	 * Builds inferred joins from the condition tree.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param GF_Query_Condition|array $condition The WHERE condition.
+	 *
+	 * @return array Structured joins.
+	 */
+	private function build_where_joins( $condition ) {
+		$joins = array();
 
 		if ( ! $condition instanceof GF_Query_Condition ) {
-			return $this->_inferred_joins;
+			return $joins;
 		}
 
 		/**
@@ -1151,11 +1204,10 @@ class GF_Query {
 		 */
 		if ( in_array( $condition->operator, array( GF_Query_Condition::_AND, GF_Query_Condition::_OR ) ) ) {
 
-			/** Recurse and unwrap. */
-			$_joins = array_map( array( $this, __FUNCTION__ ), $condition->expressions );
-			$this->_inferred_joins = array();
-			array_walk_recursive( $_joins, array( $this, 'merge_joins' ) );
-			return array_unique( $this->_inferred_joins );
+			foreach ( $condition->expressions as $expression ) {
+				$joins = array_merge( $joins, $this->build_where_joins( $expression ) );
+			}
+			return $joins;
 		}
 
 		/**
@@ -1169,15 +1221,28 @@ class GF_Query {
 				/**
 				 * On meta joins, the joined entry table is missing. It has to be added.
 				 */
-				if ( ! $column->alias && ( $this->_alias( null, $column->source ) !== 't1' ) ) {
-					$this->_inferred_joins []= sprintf( '`%s` AS `%d` ON `%%s`.`id` = `%%s`.`entry_id`', // the rest is filled in during _priming
-						GFFormsModel::get_entry_table_name(), $column->source
+				$source = $column->source;
+				if ( is_array( $source ) ) {
+					$source = reset( $source );
+				}
+				if ( ! $column->alias && $this->_alias( null, $source ) !== 't1' ) {
+					$joins[] = array(
+						'table'      => GFFormsModel::get_entry_table_name(),
+						'alias'      => (string) $source,
+						'source'     => $source,
+						'conditions' => array(),
 					);
 				}
 				continue;
 			}
 
 			$alias = $column->alias ? $column->alias : $this->_alias( $column->field_id, $column->source, 'm' );
+			$conditions = array(
+				$this->join_predicate(
+					sprintf( '`%s`.`entry_id` = `%s`.`id`', $alias, $this->_alias( null, $column->source ) ),
+					array( $alias, $this->_alias( null, $column->source ) )
+				),
+			);
 
 			if ( ! $column->is_meta_column() && $column->field_id != GF_Query_Column::META ) {
 				if ( $column->field_id == intval( $column->field_id ) && ( $field = GFFormsModel::get_field( GFAPI::get_form( $column->source ? $column->source : reset( $this->from ) ), $column->field_id ) ) && $field->get_entry_inputs() ) {
@@ -1185,23 +1250,26 @@ class GF_Query {
 					 * Multi-input across all inputs.
 					 */
 					$literal = new GF_Query_Literal( sprintf( '%d.%%', $column->field_id ) );
-					$this->_inferred_joins []= sprintf( '`%s` AS `%s` ON (`%s`.`entry_id` = `%s`.`id` AND `%s`.`meta_key` LIKE %s)',
-						GFFormsModel::get_entry_meta_table_name(), $alias, $alias, $this->_alias( null, $column->source ), $alias, $literal->sql( $this )
-					);
+					$operator = 'LIKE';
 				} else {
 					$literal = new GF_Query_Literal( $column->field_id );
-					$this->_inferred_joins []= sprintf( '`%s` AS `%s` ON (`%s`.`entry_id` = `%s`.`id` AND `%s`.`meta_key` = %s)',
-						GFFormsModel::get_entry_meta_table_name(), $alias, $alias, $this->_alias( null, $column->source ), $alias, $literal->sql( $this )
-					);
+					$operator = '=';
 				}
-			} else {
-				$this->_inferred_joins []= sprintf( '`%s` AS `%s` ON `%s`.`entry_id` = `%s`.`id`',
-					GFFormsModel::get_entry_meta_table_name(), $alias, $alias, $this->_alias( null, $column->source )
+				$conditions[] = $this->join_predicate(
+					sprintf( '`%s`.`meta_key` %s %s', $alias, $operator, $literal->sql( $this ) ),
+					array( $alias ),
+					true
 				);
 			}
+			$joins[] = array(
+				'table'      => GFFormsModel::get_entry_meta_table_name(),
+				'alias'      => $alias,
+				'source'     => $column->source,
+				'conditions' => $conditions,
+			);
 		}
 
-		return array_unique( $this->_inferred_joins );
+		return $joins;
 	}
 
 	/**
@@ -1215,6 +1283,20 @@ class GF_Query {
 	 * @return string[] The individual JOIN statements.
 	 */
 	public function _join_infer_orders( $condition, $order ) {
+		return $this->render_joins( $this->build_order_joins( $condition, $order ) );
+	}
+
+	/**
+	 * Builds inferred joins for standalone ORDER BY expressions.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param GF_Query_Condition|array $condition The WHERE condition.
+	 * @param array                   $order     The ordering expressions.
+	 *
+	 * @return array Structured joins.
+	 */
+	private function build_order_joins( $condition, $order ) {
 		$already_joined = array();
 		$this->find_joins( $condition, $already_joined );
 
@@ -1244,21 +1326,27 @@ class GF_Query {
 					$already_joined []= "{$source_id}_{$field_id}";
 
 					$literal = new GF_Query_Literal( $field_id );
-					$joins []= sprintf( '`%s` AS `%s` ON (`%s`.`entry_id` = `%s`.`id` AND `%s`.`meta_key` = %s)',
-						GFFormsModel::get_entry_meta_table_name(), $alias, $alias, $this->_alias( null, $column->source ),
-						$alias, $literal->sql( $this ) );
+					$joins[] = array(
+						'table'      => GFFormsModel::get_entry_meta_table_name(),
+						'alias'      => $alias,
+						'source'     => $column->source,
+						'conditions' => array(
+							$this->join_predicate(
+								sprintf( '`%s`.`entry_id` = `%s`.`id`', $alias, $this->_alias( null, $column->source ) ),
+								array( $alias, $this->_alias( null, $column->source ) )
+							),
+							$this->join_predicate(
+								sprintf( '`%s`.`meta_key` = %s', $alias, $literal->sql( $this ) ),
+								array( $alias ),
+								true
+							),
+						),
+					);
 				}
 			}
 		}
 
 		return $joins;
-	}
-
-	/**
-	 * @param $join
-	 */
-	private function merge_joins( $join ) {
-		$this->_inferred_joins = array_merge( $this->_inferred_joins, array( $join ) );
 	}
 
 	/**
@@ -1269,11 +1357,8 @@ class GF_Query {
 	 * Cleans up incorrectly resolved WHERE inferences when explicit joins exist.
 	 * Corrects bad WHERE resolves to join on an existing joined form.
 	 *
-	 * a.k.a. lots of black magic
-	 *
-	 * @todo Rewrite the whole joins ordeal, it has to be more explicit to avoid
-	 *       all this backfixing and regular expressions to correct for all
-	 *       the different combinations there are.
+	 * Compatibility adapter for callers using the original SQL-string helpers.
+	 * Normal query execution keeps joins structured until rendering instead.
 	 *
 	 * @param string[] $explicit_joins Joins added via the join() method.
 	 * @param string[] $where_inference_joins Joins added because of WHERE conditions.
@@ -1282,115 +1367,257 @@ class GF_Query {
 	 * @return array
 	 */
 	public function _prime_joins( $explicit_joins, $where_inference_joins, $order_inference_joins ) {
-		$joins = array_unique( $explicit_joins );
+		return $this->render_joins(
+			$this->prepare_joins(
+				array_filter( array_map( array( $this, 'parse_join' ), $explicit_joins ) ),
+				array_filter( array_map( array( $this, 'parse_join' ), $where_inference_joins ) ),
+				array_filter( array_map( array( $this, 'parse_join' ), $order_inference_joins ) )
+			)
+		);
+	}
 
+	/**
+	 * Reconciles, merges and orders joins using their predicates and dependencies.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param array $explicit_joins        Explicit joins.
+	 * @param array $where_inference_joins Joins inferred from filtering.
+	 * @param array $order_inference_joins Joins inferred from sorting.
+	 *
+	 * @return array Structured joins in dependency order.
+	 */
+	private function prepare_joins( $explicit_joins, $where_inference_joins, $order_inference_joins ) {
 		$explicit_join_aliases = array();
 		foreach ( $explicit_joins as $join ) {
-			if ( preg_match( '#` AS `([motc]\d+)` ON #', $join, $matches ) ) {
-				if ( $key = array_search( $matches[1], $this->aliases, true ) ) {
-					list( $form_id, $field_id ) = explode( '_', $key );
-					$explicit_join_aliases[ $form_id ] = $matches[1];
-				} else {
-					$explicit_join_aliases[] = $matches[1];
-				}
+			$source = is_array( $join['source'] ) ? reset( $join['source'] ) : $join['source'];
+			if ( $source ) {
+				$explicit_join_aliases[ $source ] = $join['alias'];
 			}
 		}
+		$explicit_aliases = array_column( $explicit_joins, 'alias' );
 
 		$remaining_inference_joins = array();
 		foreach ( array_merge( $where_inference_joins, $order_inference_joins ) as $join ) {
-			if ( preg_match( '#` AS `([motc]\d+)` ON #', $join, $matches ) ) {
-				if ( ! in_array( $matches[1], $explicit_join_aliases ) ) {
-					if ( ( $key = array_search( $matches[1], $this->aliases, true ) ) !== false ) {
-						list( $form_id, $field_id ) = explode( '_', $key );
-						if ( isset( $explicit_join_aliases[ $form_id ] ) && strpos( $explicit_join_aliases[ $form_id ], 't' ) !== 0 ) {
-							list( $table, $on ) = explode( ' ON ', $join );
-							
-							$on_clause = sprintf( '`%s`.`entry_id` = `%s`.`entry_id`', $matches[1], $explicit_join_aliases[ $form_id ] );
-
-							/**
-							 * Re-keying the ON clause onto the join alias must not discard the meta_key
-							 * constraint the inferred join carried. Without it the join matches every meta
-							 * row of the joined entry, so an ORDER BY on that column sorts on an arbitrary
-							 * one of them. A WHERE-side join survives losing it, because its meta_key
-							 * predicate is also emitted into the WHERE clause; an ORDER BY has no second copy.
-							 */
-							if ( preg_match( sprintf( '#AND (`%s`\.`meta_key` (?:=|LIKE) .+?)\)?$#', preg_quote( $matches[1], '#' ) ), $on, $meta_key_condition ) ) {
-								$on_clause = sprintf( '(%s AND %s)', $on_clause, $meta_key_condition[1] );
-							}
-
-							$join = implode( ' ON ', array( $table, $on_clause ) );
-						}
-					}
-					$remaining_inference_joins[] = $join;
-				}
-			} else if ( preg_match( '#` AS `(\d+)` ON `%s`.`id` = `%s`.`entry_id`$#', $join, $matches ) ) {
-				if ( ( $alias = $explicit_join_aliases[ $matches[1] ] ) && 't' !== $alias[0] ) {
-					$join = str_replace( $matches[1], $this->_alias( null, $matches[1] ), $join );
-					$remaining_inference_joins[] = sprintf( $join, $this->_alias( null, $matches[1] ), $alias );
-				}
+			if ( in_array( $join['alias'], $explicit_aliases, true ) ) {
+				continue;
 			}
+
+			$source = is_array( $join['source'] ) ? reset( $join['source'] ) : $join['source'];
+			$target = isset( $explicit_join_aliases[ $source ] ) ? $explicit_join_aliases[ $source ] : null;
+			if ( ctype_digit( $join['alias'] ) ) {
+				// Resolve the entry table for a form joined through a metadata value.
+				if ( ! $target || 't' === $target[0] ) {
+					continue;
+				}
+				$join['alias']      = $this->_alias( null, $join['source'] );
+				$join['conditions'] = array(
+					$this->join_predicate(
+						sprintf( '`%s`.`id` = `%s`.`entry_id`', $join['alias'], $target ),
+						array( $join['alias'], $target )
+					),
+				);
+			} elseif ( $target && 't' !== $target[0] ) {
+				// Rebind only the entry relationship; keep metadata restrictions intact.
+				$conditions = array(
+					$this->join_predicate(
+						sprintf( '`%s`.`entry_id` = `%s`.`entry_id`', $join['alias'], $target ),
+						array( $join['alias'], $target )
+					),
+				);
+				foreach ( $join['conditions'] as $condition ) {
+					if ( $condition['is_meta_key'] ) {
+						$conditions[] = $condition;
+					}
+				}
+				$join['conditions'] = $conditions;
+			}
+			$remaining_inference_joins[] = $join;
 		}
 
-		$joins = array_merge( $explicit_joins, $remaining_inference_joins );
-
 		$unique_joins = array();
-		$ons = array();
-
-		foreach ( $joins as $join ) {
-			if ( preg_match( '#(.*?` AS `([motc]\d+)` ON) \(?(.*?)\)?$#', $join, $matches ) ) {
-				$ons[ $matches[2] ] = $matches[1];
-
-				if ( ! isset( $unique_joins[ $matches[2] ] ) ) {
-					$unique_joins[ $matches[2] ] = array();
-				}
-				$unique_joins[ $matches[2] ] = array_unique(
-					array_merge( $unique_joins[ $matches[2] ], explode( ' AND ', $matches[3] ) )
-				);
+		foreach ( array_merge( $explicit_joins, $remaining_inference_joins ) as $join ) {
+			$alias = $join['alias'];
+			if ( ! isset( $unique_joins[ $alias ] ) ) {
+				$unique_joins[ $alias ]               = $join;
+				$unique_joins[ $alias ]['conditions'] = array();
+			}
+			foreach ( $join['conditions'] as $condition ) {
+				$unique_joins[ $alias ]['conditions'][ $condition['sql'] ] = $condition;
 			}
 		}
 
 		$main_table_alias = $this->_alias( null, reset( $this->from ) );
 		$sorted_joins = array();
 
-		$loop = pow( count( $unique_joins ), 2 ); // No more than n^2 protection
-
-		while ( $loop-- && count( $sorted_joins ) < count( $unique_joins ) ) {
+		do {
+			$progress = false;
 			foreach ( $unique_joins as $alias => $joins ) {
-				foreach ( $joins as $join ) {
-					$resolves = true;
-					if ( preg_match_all( '#`([motc]\d+)`.`#', $join, $matches ) ) {
-						foreach ( $matches[1] as $join_alias ) {
-							if ( $alias !== $join_alias && $main_table_alias !== $join_alias && ! isset( $sorted_joins[ $join_alias ] ) ) {
-								$resolves = false;
-								break;
-							}
-						}
-					} else {
+				$resolves = true;
+				foreach ( $joins['conditions'] as $condition ) {
+					if ( ! $condition['aliases'] ) {
 						$resolves = false;
 					}
-
-					if ( $resolves ) {
-						if ( ! isset( $sorted_joins[ $alias ] ) ) {
-							$sorted_joins[ $alias ] = array();
+					foreach ( $condition['aliases'] as $dependency ) {
+						if ( $alias !== $dependency && $main_table_alias !== $dependency && ! isset( $sorted_joins[ $dependency ] ) ) {
+							$resolves = false;
 						}
-						$sorted_joins[ $alias ][] = $join;
+					}
+				}
+				if ( $resolves ) {
+					$sorted_joins[ $alias ] = $joins;
+					unset( $unique_joins[ $alias ] );
+					$progress = true;
+				}
+			}
+		} while ( $progress && $unique_joins );
+
+		return array_values( $sorted_joins );
+	}
+
+	/**
+	 * Creates an atomic predicate with separately recorded alias dependencies.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param string $sql      Prepared predicate SQL.
+	 * @param array  $aliases  Referenced table aliases, excluding literal contents.
+	 * @param bool   $meta_key Whether this predicate restricts the metadata key.
+	 *
+	 * @return array Predicate.
+	 */
+	private function join_predicate( $sql, $aliases, $meta_key = false ) {
+		return array( 'sql' => $sql, 'aliases' => $aliases, 'is_meta_key' => $meta_key );
+	}
+
+	/**
+	 * Renders joins only after structural reconciliation is complete.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param array $joins Structured joins.
+	 *
+	 * @return string[] JOIN statements without LEFT JOIN prefixes.
+	 */
+	private function render_joins( $joins ) {
+		$sql = array();
+		foreach ( $joins as $join ) {
+			if ( ctype_digit( $join['alias'] ) && ! $join['conditions'] ) {
+				$on = '`%s`.`id` = `%s`.`entry_id`';
+			} else {
+				$conditions = array_column( $join['conditions'], 'sql' );
+				$on         = implode( ' AND ', $conditions );
+				if ( count( $conditions ) > 1 ) {
+					$on = '(' . $on . ')';
+				}
+			}
+			$sql[] = sprintf( '`%s` AS `%s` ON %s', $join['table'], $join['alias'], $on );
+		}
+		return $sql;
+	}
+
+	/**
+	 * Masks quoted values without changing offsets in legacy JOIN SQL.
+	 *
+	 * Identifiers remain visible for dependency discovery. This is deliberately
+	 * limited to the quoted literals emitted by the query helpers, not arbitrary SQL.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param string $sql Prepared SQL.
+	 *
+	 * @return string SQL with quoted values replaced by spaces.
+	 */
+	private function mask_join_literals( $sql ) {
+		$masked = $sql;
+		$length = strlen( $sql );
+		for ( $i = 0; $i < $length; $i++ ) {
+			if ( "'" !== $sql[ $i ] && '"' !== $sql[ $i ] ) {
+				continue;
+			}
+			$quote        = $sql[ $i ];
+			$masked[ $i ] = ' ';
+			while ( ++$i < $length ) {
+				$masked[ $i ] = ' ';
+				if ( '\\' === $sql[ $i ] && $i + 1 < $length ) {
+					$masked[ ++$i ] = ' ';
+				} elseif ( $quote === $sql[ $i ] ) {
+					if ( $i + 1 < $length && $quote === $sql[ $i + 1 ] ) {
+						$masked[ ++$i ] = ' ';
+					} else {
+						break;
 					}
 				}
 			}
 		}
+		return $masked;
+	}
 
-		foreach ( $sorted_joins as $alias => $joins ) {
-			$joins = array_unique( $joins );
-
-			if ( count( $joins ) > 1 ) {
-				$joins = '(' . implode( ' AND ', $joins ) . ')';
-			} else {
-				$joins = reset( $joins );
-			}
-			$sorted_joins[ $alias ] = sprintf( '%s %s', $ons[ $alias ], $joins );
+	/**
+	 * Adapts the SQL format emitted by the legacy JOIN helpers to structured joins.
+	 *
+	 * Only top-level AND separators outside quoted values are considered. This
+	 * adapter is not used by normal query execution and is not a general SQL parser.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param string $sql A JOIN statement without its LEFT JOIN prefix.
+	 *
+	 * @return array|null Structured join, or null for an unrecognized statement.
+	 */
+	private function parse_join( $sql ) {
+		if ( ! preg_match( '/^`([^`]+)` AS `([motc]\d+|\d+)` ON (.*)$/s', $sql, $matches ) ) {
+			return null;
+		}
+		$join = array( 'table' => $matches[1], 'alias' => $matches[2], 'source' => null, 'conditions' => array() );
+		$on   = $matches[3];
+		if ( ctype_digit( $join['alias'] ) && '`%s`.`id` = `%s`.`entry_id`' === $on ) {
+			$join['source'] = (int) $join['alias'];
+			return $join;
+		}
+		$key = array_search( $join['alias'], $this->aliases, true );
+		if ( false !== $key && '-' !== $key ) {
+			$source         = explode( '_', $key, 2 );
+			$join['source'] = $source[0];
 		}
 
-		return array_values( $sorted_joins );
+		$masked = $this->mask_join_literals( $on );
+		// Remove only parentheses enclosing the entire ON expression.
+		while ( isset( $masked[0] ) && '(' === $masked[0] ) {
+			$depth  = 0;
+			$length = strlen( $masked );
+			for ( $i = 0; $i < $length; $i++ ) {
+				$depth += '(' === $masked[ $i ] ? 1 : ( ')' === $masked[ $i ] ? -1 : 0 );
+				if ( 0 === $depth ) {
+					break;
+				}
+			}
+			if ( $i !== $length - 1 ) {
+				break;
+			}
+			$on     = substr( $on, 1, -1 );
+			$masked = substr( $masked, 1, -1 );
+		}
+
+		$start  = 0;
+		$depth  = 0;
+		$length = strlen( $masked );
+		for ( $i = 0; $i <= $length; $i++ ) {
+			if ( $i < $length ) {
+				$depth += '(' === $masked[ $i ] ? 1 : ( ')' === $masked[ $i ] ? -1 : 0 );
+			}
+			if ( $i !== $length && ( 0 !== $depth || ' AND ' !== substr( $masked, $i, 5 ) ) ) {
+				continue;
+			}
+			$predicate = trim( substr( $on, $start, $i - $start ) );
+			$visible   = substr( $masked, $start, $i - $start );
+			preg_match_all( '/`([motc]\d+)`\.`/', $visible, $aliases );
+			$meta_key             = (bool) preg_match( '/^`' . preg_quote( $join['alias'], '/' ) . '`\.`meta_key` (?:=|LIKE) /', $predicate );
+			$join['conditions'][] = $this->join_predicate( $predicate, $aliases[1], $meta_key );
+			$i                   += 4;
+			$start                = $i + 1;
+		}
+		return $join;
 	}
 
 	/**

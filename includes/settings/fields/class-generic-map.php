@@ -240,12 +240,23 @@ class Generic_Map extends Base {
 		// Prepare value, key fields.
 		$value_field            = $this->value_field;
 		$value_field['choices'] = rgar( $value_field, 'choices' ) ? $this->get_choices( $value_field['choices'] ) : array();
-		$key_field              = $this->key_field;
-		$key_field['choices']   = rgar( $key_field, 'choices' ) ? $this->get_choices( $key_field['choices'] ) : array();
+		$key_field            = $this->key_field;
+		$key_field['choices'] = rgar( $key_field, 'choices' ) ? $this->get_choices( $key_field['choices'] ) : array();
 		// Populate default choices only if the feed hasn't been saved yet.
 		if ( empty( rgget( 'fid' ) ) ) {
 			$key_field['choices'] = $this->populate_default_key_values( $key_field['choices'] );
 		}
+
+		// Standard dependencies are resolved here. Live dependencies stay in the
+		// choice list so the row can be shown or hidden in the browser.
+		$key_field['choices'] = $this->filter_choices_by_dependency( $key_field['choices'], true );
+
+		$mapping_value = $this->get_value();
+		if ( ! is_array( $mapping_value ) ) {
+			$mapping_value = array();
+		}
+		$mapping_value = $this->filter_mapping_by_dependency( $mapping_value );
+
 		// Prepare JS params.
 		$js_params = array(
 			'input'           => $input_name,
@@ -267,7 +278,7 @@ class Generic_Map extends Base {
 				<script type="text/javascript">document.addEventListener( "gform/admin/scripts_loaded", function() { window.gform.initializeFieldMap( \'%4$s\', %6$s ); } );</script></span>',
 			esc_attr( $this->get_container_classes() ),
 			$input_name, // Input name
-			esc_attr( wp_json_encode( $this->get_value() ? $this->get_value() : array() ) ), // Input value
+			esc_attr( wp_json_encode( $mapping_value ) ), // Input value
 			$container_name, // Container name
 			$this->get_error_icon(),
 			wp_json_encode( $js_params )// JS params
@@ -753,6 +764,192 @@ class Generic_Map extends Base {
 	// # HELPER METHODS ------------------------------------------------------------------------------------------------
 
 	/**
+	 * Remove key choices that should not be shown or validated.
+	 *
+	 * Standard dependencies are evaluated on the server. When one is not met, the choice is removed.
+	 * Live dependencies stay in the list passed to the browser so the row can be shown or hidden
+	 * without another page load. Pass false for $include_live when collecting choices to validate.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param array $choices      Key field choices.
+	 * @param bool  $include_live Whether choices with a live dependency should be kept.
+	 *
+	 * @return array
+	 */
+	protected function filter_choices_by_dependency( $choices, $include_live ) {
+
+		$filtered = array();
+
+		foreach ( $choices as $choice ) {
+
+			if ( ! is_array( $choice ) ) {
+				$filtered[] = $choice;
+				continue;
+			}
+
+			if ( ! $this->should_include_choice( $choice, $include_live ) ) {
+				continue;
+			}
+
+			if ( rgar( $choice, 'choices' ) ) {
+				$choice['choices'] = $this->filter_choices_by_dependency( $choice['choices'], $include_live );
+
+				// Drop empty optgroups created by filtering out every child choice.
+				if ( empty( $choice['choices'] ) && ! rgar( $choice, 'name' ) && ! rgar( $choice, 'value' ) ) {
+					continue;
+				}
+			}
+
+			// The browser evaluates live dependencies from the registered settings script.
+			if ( $include_live ) {
+				unset( $choice['dependency'] );
+			}
+
+			$filtered[] = $choice;
+
+		}
+
+		return array_values( $filtered );
+
+	}
+
+	/**
+	 * Remove mapping rows whose choice is hidden by a standard dependency.
+	 *
+	 * Rows for live dependencies are kept so a mapped value is not discarded while the row is hidden.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param array $mapping Current mapping rows.
+	 *
+	 * @return array
+	 */
+	protected function filter_mapping_by_dependency( $mapping ) {
+
+		if ( ! is_array( $mapping ) ) {
+			return array();
+		}
+
+		$choices  = $this->get_choices_by_name( $this->get_choices( rgar( $this->key_field, 'choices', array() ) ) );
+		$filtered = array();
+
+		foreach ( $mapping as $row ) {
+
+			if ( ! is_array( $row ) ) {
+				$filtered[] = $row;
+				continue;
+			}
+
+			$key = rgar( $row, 'key' );
+			if ( $key && isset( $choices[ $key ] ) && ! $this->should_include_choice( $choices[ $key ], true ) ) {
+				continue;
+			}
+
+			$filtered[] = $row;
+
+		}
+
+		return array_values( $filtered );
+
+	}
+
+	/**
+	 * Index key choices by name, including nested choices.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param array $choices Key field choices.
+	 * @param array $map     Collected choices, keyed by name.
+	 *
+	 * @return array
+	 */
+	protected function get_choices_by_name( $choices, $map = array() ) {
+
+		foreach ( $choices as $choice ) {
+
+			if ( ! is_array( $choice ) ) {
+				continue;
+			}
+
+			$name = rgar( $choice, 'name', rgar( $choice, 'value' ) );
+			if ( $name ) {
+				$map[ $name ] = $choice;
+			}
+
+			if ( rgar( $choice, 'choices' ) ) {
+				$map = $this->get_choices_by_name( $choice['choices'], $map );
+			}
+
+		}
+
+		return $map;
+
+	}
+
+	/**
+	 * Whether a key choice should be included for display or validation.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param array $choice       Choice properties.
+	 * @param bool  $include_live Whether a live dependency keeps the choice included.
+	 *
+	 * @return bool
+	 */
+	protected function should_include_choice( $choice, $include_live ) {
+
+		if ( $include_live && $this->choice_has_live_dependency( $choice ) ) {
+			return true;
+		}
+
+		return $this->is_choice_dependency_met( $choice );
+
+	}
+
+	/**
+	 * Whether a choice dependency is evaluated in the browser.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param array $choice Choice properties.
+	 *
+	 * @return bool
+	 */
+	protected function choice_has_live_dependency( $choice ) {
+
+		return is_array( rgar( $choice, 'dependency' ) ) && ! empty( $choice['dependency']['live'] );
+
+	}
+
+	/**
+	 * Whether the choice dependency is currently met.
+	 *
+	 * Choices without a dependency are always included.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param array $choice Choice properties.
+	 *
+	 * @return bool
+	 */
+	protected function is_choice_dependency_met( $choice ) {
+
+		$dependency = rgar( $choice, 'dependency' );
+
+		if ( empty( $dependency ) ) {
+			return true;
+		}
+
+		if ( ! $this->settings || ! is_callable( array( $this->settings, 'is_dependency_met' ) ) ) {
+			return true;
+		}
+
+		return (bool) $this->settings->is_dependency_met( $dependency );
+
+	}
+
+	/**
 	 * Get choices that are required to be filled out.
 	 *
 	 * @since 2.5
@@ -767,6 +964,10 @@ class Generic_Map extends Base {
 		if ( ! $key_choices ) {
 			return array();
 		}
+
+		// Skip choices whose dependency is not met, including live dependencies.
+		// A hidden required choice should not fail validation.
+		$key_choices = $this->filter_choices_by_dependency( $key_choices, false );
 
 		// Merge sub-choices.
 		foreach ( $key_choices as &$key_choice ) {

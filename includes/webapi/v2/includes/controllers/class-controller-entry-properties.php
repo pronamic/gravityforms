@@ -58,6 +58,17 @@ class GF_REST_Entry_Properties_Controller extends GF_REST_Form_Entries_Controlle
 			return new WP_REST_Response( $message, 400 );
 		}
 
+		// The database treats "STATUS" as "status"; reject it before writing any properties.
+		foreach ( $key_value_pairs as $key => $property_value ) {
+			if ( 0 === strcasecmp( (string) $key, 'status' ) && 'status' !== $key ) {
+				return new WP_Error( 'rest_invalid_param', __( 'Use the lowercase property name "status".', 'gravityforms' ), array( 'status' => 400 ) );
+			}
+		}
+
+		if ( array_key_exists( 'status', $key_value_pairs ) && ! GFCommon::current_user_can_change_entry_status( $entry_id, $key_value_pairs['status'] ) ) {
+			return new WP_Error( 'rest_forbidden', __( 'Trashing or restoring an entry requires the gravityforms_delete_entries capability.', 'gravityforms' ), array( 'status' => 403 ) );
+		}
+
 		$result = false;
 		foreach ( $key_value_pairs as $key => $property_value ) {
 			$result = GFAPI::update_entry_property( $entry_id, $key, $property_value );

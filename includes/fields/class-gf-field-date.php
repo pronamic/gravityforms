@@ -723,24 +723,6 @@ class GF_Field_Date extends GF_Field {
 	}
 
 	/**
-	 * Returns a JS script to be rendered in the front end of the form.
-	 *
-	 * @param array $form The Form Object
-	 *
-	 * @return string Returns a JS script to be processed in the front end.
-	 */
-	public function get_form_inline_script_on_page_render( $form ) {
-
-		//Only return merge tag script if form supports JS merge tags
-		if ( ! GFFormDisplay::has_js_merge_tag( $form ) ) {
-			return '';
-		}
-
-		return "gform.addFilter( 'gform_value_merge_tag_{$form['id']}_{$this->id}', function( value, input, modifier ) { if( modifier === 'label' ) { return false; } return input.length == 1 ? input.val() : jQuery(input[0]).val() + '/' + jQuery(input[1]).val() + '/' + jQuery(input[2]).val(); } );";
-
-	}
-
-	/**
 	 * Generates month dropdown markup.
 	 *
 	 * @since unknown

@@ -1115,6 +1115,11 @@ class Settings {
 				$dependencies = array_merge( $dependencies, $this->get_live_dependencies_for_group( $item ) );
 			}
 
+			// A field can contribute live dependencies for choices it contains.
+			if ( is_object( $item ) && method_exists( $item, 'get_choice_live_dependencies' ) ) {
+				$dependencies = array_merge( $dependencies, $item->get_choice_live_dependencies() );
+			}
+
 			// If field does not have a live dependency, skip.
 			if ( ! rgars( $item, 'dependency/live' ) ) {
 				continue;

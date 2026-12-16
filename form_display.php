@@ -2273,7 +2273,7 @@ class GFFormDisplay {
 
 		// remove incomplete submission and purge expired
 		if ( rgars( $form, 'save/enabled' ) ) {
-			GFFormsModel::delete_draft_submission( rgpost( 'gform_resume_token' ) );
+			GFFormsModel::delete_draft_submission( sanitize_key( rgpost( 'gform_resume_token' ) ), $form['id'] );
 			GFFormsModel::purge_expired_draft_submissions();
 		}
 
@@ -4049,6 +4049,10 @@ class GFFormDisplay {
 			self::add_init_script( $form['id'], 'calculation', self::ON_PAGE_RENDER, self::get_calculations_init_script( $form ) );
 		}
 
+		if ( self::has_value_format_field( $form ) ) {
+			self::add_init_script( $form['id'], 'number_formats', self::ON_PAGE_RENDER, self::get_number_formats_script( $form ) );
+		}
+
 		if ( self::has_placeholder( $form ) ) {
 			self::add_init_script( $form['id'], 'placeholders', self::ON_PAGE_RENDER, self::get_placeholders_init_script( $form ) );
 		}
@@ -4160,7 +4164,7 @@ class GFFormDisplay {
 
 		$currency_fields = array();
 		foreach ( $form['fields'] as $field ) {
-			if ( $field->numberFormat == 'currency' ) {
+			if ( RGFormsModel::get_input_type( $field ) == 'number' && $field->numberFormat == 'currency' ) {
 				$currency_fields[] = "#input_{$form['id']}_{$field->id}";
 			}
 		}
@@ -4286,6 +4290,7 @@ class GFFormDisplay {
 
 			switch ( GFFormsModel::get_input_type( $field ) ) {
 				case 'number':
+				case 'slider':
 					$value_format = $field->numberFormat ? $field->numberFormat : 'decimal_dot';
 					break;
 				case 'singleproduct':
@@ -4413,6 +4418,31 @@ class GFFormDisplay {
 		return false;
 	}
 
+	private static function has_value_format_field( $form ) {
+		if ( is_array( $form['fields'] ) ) {
+			foreach ( $form['fields'] as $field ) {
+				$input_type = RGFormsModel::get_input_type( $field );
+				if ( in_array( $input_type, array( 'number', 'slider' ), true ) ) {
+					return true;
+				}
+			}
+		}
+
+		return false;
+	}
+
+	private static function has_currency_copy_values_option( $form ) {
+		if ( is_array( $form['fields'] ) ) {
+			foreach ( $form['fields'] as $field ) {
+				if ( $field->enableCopyValuesOption == true ) {
+					return true;
+				}
+			}
+		}
+
+		return false;
+	}
+
 	/**
 	 * Gets the language set for the recaptcha field on a form, defaults to english. Only one recaptcha field can be
 	 * used per form.
@@ -4524,16 +4554,24 @@ class GFFormDisplay {
 	 *
 	 * @since 2.4
 	 *
+	 * @deprecated next
+	 *
+	 * @remove-in 4.0
+	 *
 	 * @param array $form The current form object
 	 *
 	 * @return bool True if the form supports JS merge tags. False otherwise.
 	 */
 	public static function has_js_merge_tag( $form ){
-
+		_deprecated_function( 'has_js_merge_tag', '2.4', 'No replacement. JS merge tag is always available.' );
 		/***
 		 * Determines if javascript merge tags are supported. Defaults to false (not supported).
 		 *
 		 * @since 2.4
+		 *
+		 * @deprecated next
+		 *
+		 * @remove-in 4.0
 		 *
 		 * @param bool $has_js_merge_tags Value to be filtered. Return true to add support for Javascript merge tags. Return false to disable it.
 		 * @param array $form The current Form Object
@@ -5172,6 +5210,98 @@ class GFFormDisplay {
 		return $form;
 	}
 
+	/**
+	 * Determines whether the current Save and Continue "Send Link" request has exceeded an hourly limit.
+	 *
+	 * The send-link endpoint is available to anonymous visitors and emails an arbitrary recipient from the site, so the
+	 * number of emails that can be requested per hour from one IP address and for one resume token is capped.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param int    $form_id      The ID of the form the request is for.
+	 * @param string $resume_token The resume token the request is for.
+	 *
+	 * @return bool True if a limit has been reached and the email should not be sent.
+	 */
+	private static function is_resume_link_request_throttled( $form_id, $resume_token ) {
+		/**
+		 * Filters the number of Save and Continue resume link emails that can be requested per hour.
+		 *
+		 * A limit of 0 disables that check. Sites where many visitors share one IP address may want to raise the 'ip' limit.
+		 *
+		 * @since 3.3.0
+		 *
+		 * @param array $limits  The hourly limits, keyed by 'ip' and 'token'.
+		 * @param int   $form_id The ID of the form the request is for.
+		 */
+		$limits = apply_filters(
+			'gform_save_and_continue_resume_link_limits',
+			array(
+				'ip'    => 10,
+				'token' => 5,
+			),
+			$form_id
+		);
+
+		$keys = array();
+
+		$ip = trim( (string) GFFormsModel::get_ip() );
+		if ( $ip !== '' ) {
+			$keys['ip'] = 'gform_resume_link_ip_' . md5( $ip );
+		}
+
+		$keys['token'] = 'gform_resume_link_token_' . $resume_token;
+
+		foreach ( $keys as $type => $key ) {
+			$limit = (int) rgar( $limits, $type );
+
+			if ( $limit <= 0 ) {
+				continue;
+			}
+
+			$count = (int) get_transient( $key );
+
+			if ( $count >= $limit ) {
+				GFCommon::log_debug( __METHOD__ . "(): Not sending the resume link for form #{$form_id}; the hourly {$type} limit has been reached." );
+
+				return true;
+			}
+
+			set_transient( $key, $count + 1, HOUR_IN_SECONDS );
+		}
+
+		return false;
+	}
+
+	/**
+	 * Ensure that no one can change the URL of the resume link to go to another site.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param string $resume_token The resume token for the draft submission.
+	 *
+	 * @return string A URL whose host belongs to this site.
+	 */
+	private static function get_resume_link_page_url( $resume_token ) {
+		$fallback = GFFormsModel::get_current_page_url();
+
+		$draft = GFFormsModel::get_draft_submission_values( $resume_token );
+		if ( ! empty( $draft['source_url'] ) ) {
+			$fallback = $draft['source_url'];
+		}
+
+		// Guarantee the fallback itself is on-site before it can be used.
+		$fallback = wp_validate_redirect( $fallback, home_url( '/' ) );
+
+		$posted = rgpost( 'current_page_url' ) ? sanitize_url( rawurldecode( rgpost( 'current_page_url' ) ) ) : '';
+		if ( empty( $posted ) ) {
+			return $fallback;
+		}
+
+		// wp_validate_redirect() returns the fallback when the posted host is not allowed for this site.
+		return wp_validate_redirect( $posted, $fallback );
+	}
+
 	public static function process_send_resume_link() {
 
 		$form_id = absint( rgpost( 'gform_send_resume_link' ) );
@@ -5215,7 +5345,25 @@ class GFFormDisplay {
 			return;
 		}
 
-		$draft_submission = GFFormsModel::get_draft_submission_values( $resume_token );
+		if ( self::is_resume_link_request_throttled( $form_id, $resume_token ) ) {
+			GFCache::set(
+				self::CACHE_KEY_RESUME_EMAIL_RESULT . $form_id,
+				array(
+					'is_valid' => false,
+					'message'  => esc_html__( 'Too many requests. Please try again later.', 'gravityforms' ),
+				)
+			);
+
+			return;
+		}
+
+		$draft_submission = GFFormsModel::get_draft_submission_values( $resume_token, $form_id );
+
+		if ( empty( $draft_submission ) ) {
+			GFCommon::log_debug( __METHOD__ . '(): Aborting. The resume token does not belong to a draft submission for form #' . $form_id . '.' );
+
+			return;
+		}
 
 		$submission = json_decode( $draft_submission['submission'], true );
 
@@ -5238,13 +5386,13 @@ class GFFormDisplay {
 			GFAPI::send_notification( $notification, $form, $partial_entry );
 		}
 
-		GFFormsModel::add_email_to_draft_sumbmission( $resume_token, $email );
+		GFFormsModel::add_email_to_draft_sumbmission( $resume_token, $email, $form_id );
 	}
 
 	public static function replace_save_variables( $text, $form, $resume_token, $email = null ) {
 		$resume_token = sanitize_key( $resume_token );
 		$form_id      = intval( $form['id'] );
-		$page_url     = rgpost( 'current_page_url' ) ? sanitize_url( rawurldecode( rgpost( 'current_page_url' ) ) ): GFFormsModel::get_current_page_url();
+		$page_url     = self::get_resume_link_page_url( $resume_token );
 		/**
 		 * Filters the 'Save and Continue' URL to be used with a partial entry submission.
 		 *
@@ -5390,8 +5538,15 @@ class GFFormDisplay {
 
 			return new WP_Error( 'invalid_email' );
 		}
-		$resume_token       = rgpost( 'gform_resume_token' ); // phpcs:ignore WordPress.Security.NonceVerification.Missing,
-		$submission_details = GFFormsModel::get_draft_submission_values( $resume_token );
+		$resume_token       = sanitize_key( rgpost( 'gform_resume_token' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing,
+		$submission_details = GFFormsModel::get_draft_submission_values( $resume_token, $form_id );
+
+		if ( empty( $submission_details ) ) {
+			GFCommon::log_debug( __METHOD__ . '(): The resume token does not belong to a draft submission for form #' . $form_id . '.' );
+
+			return new WP_Error( 'invalid_resume_token' );
+		}
+
 		$submission_json    = $submission_details['submission'];
 		$submission         = json_decode( $submission_json, true );
 		$entry              = $submission['partial_entry'];

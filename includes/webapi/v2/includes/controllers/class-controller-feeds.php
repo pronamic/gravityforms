@@ -3,6 +3,7 @@ if ( ! class_exists( 'GFForms' ) ) {
 	die();
 }
 
+GFForms::include_feed_addon_framework();
 
 class GF_REST_Feeds_Controller extends GF_REST_Form_Feeds_Controller {
 
@@ -85,6 +86,9 @@ class GF_REST_Feeds_Controller extends GF_REST_Form_Feeds_Controller {
 		$addon_slug = $request['addon'];
 
 		$feeds = GFAPI::get_feeds( $feed_ids, null, $addon_slug );
+		if ( is_array( $feeds ) ) {
+			$feeds = $this->filter_authorized_feeds( $feeds );
+		}
 
 		return new WP_REST_Response( $feeds, 200 );
 	}
@@ -192,6 +196,16 @@ class GF_REST_Feeds_Controller extends GF_REST_Form_Feeds_Controller {
 	 * @return bool|WP_Error
 	 */
 	protected function update_feed_properties( $feed_id, $properties ) {
+		if ( isset( $properties['addon_slug'] ) ) {
+			$feed = GFAPI::get_feed( $feed_id );
+			if ( is_wp_error( $feed ) ) {
+				return new WP_Error( 'gf_feed_invalid_id', __( 'Invalid feed id.', 'gravityforms' ), array( 'status' => 404 ) );
+			}
+			if ( $properties['addon_slug'] !== $feed['addon_slug'] ) {
+				return new WP_Error( 'gf_feed_addon_slug', __( 'The add-on slug cannot be changed.', 'gravityforms' ), array( 'status' => 400 ) );
+			}
+		}
+
 		foreach ( $properties as $key => $value ) {
 			$result = GFAPI::update_feed_property( $feed_id, $key, $value );
 			if ( is_wp_error( $result ) ) {
@@ -269,31 +283,17 @@ class GF_REST_Feeds_Controller extends GF_REST_Form_Feeds_Controller {
 	 * @return WP_Error|bool
 	 */
 	public function get_item_permissions_check( $request ) {
-		return $this->get_items_permissions_check( $request );
-	}
+		$allowed = $this->get_items_permissions_check( $request );
+		if ( is_wp_error( $allowed ) || ! $allowed ) {
+			return $allowed;
+		}
 
-	/**
-	 * Check if a given request has access to create items
-	 *
-	 * @since 2.4
-	 *
-	 * @param WP_REST_Request $request Full data about the request.
-	 *
-	 * @return WP_Error|bool
-	 */
-	public function create_item_permissions_check( $request ) {
+		$feed = GFAPI::get_feed( $request['feed_id'] );
+		if ( is_wp_error( $feed ) ) {
+			return new WP_Error( 'gf_feed_invalid_id', __( 'Invalid feed id.', 'gravityforms' ), array( 'status' => 404 ) );
+		}
 
-		/**
-		 * Filters the capability required to create feeds via the REST API.
-		 *
-		 * @since 2.4
-		 *
-		 * @param string|array    $capability The capability required for this endpoint.
-		 * @param WP_REST_Request $request    Full data about the request.
-		 */
-		$capability = apply_filters( 'gform_rest_api_capability_post_feeds', 'gravityforms_edit_forms', $request );
-
-		return $this->current_user_can_any( $capability, $request );
+		return self::feed_permission_check( rgar( $feed, 'addon_slug' ) );
 	}
 
 	/**
@@ -316,8 +316,12 @@ class GF_REST_Feeds_Controller extends GF_REST_Form_Feeds_Controller {
 		 * @param WP_REST_Request $request    Full data about the request.
 		 */
 		$capability = apply_filters( 'gform_rest_api_capability_put_feeds', 'gravityforms_edit_forms', $request );
+		$allowed    = $this->current_user_can_any( $capability, $request );
+		if ( ! $allowed ) {
+			return false;
+		}
 
-		return $this->current_user_can_any( $capability, $request );
+		return $this->get_item_permissions_check( $request );
 	}
 
 	/**
@@ -340,8 +344,12 @@ class GF_REST_Feeds_Controller extends GF_REST_Form_Feeds_Controller {
 		 * @param WP_REST_Request $request    Full data about the request.
 		 */
 		$capability = apply_filters( 'gform_rest_api_capability_delete_feeds', 'gravityforms_edit_forms', $request );
+		$allowed    = $this->current_user_can_any( $capability, $request );
+		if ( ! $allowed ) {
+			return false;
+		}
 
-		return $this->current_user_can_any( $capability, $request );
+		return $this->get_item_permissions_check( $request );
 	}
 
 	/**

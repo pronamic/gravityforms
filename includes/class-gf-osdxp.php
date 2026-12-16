@@ -28,6 +28,7 @@ class GF_OSDXP {
 			'gf_export'        => esc_html__( 'Import/Export', 'gravityforms' ),
 			'gf_addons'        => esc_html__( 'Add-Ons', 'gravityforms' ),
 			'gf_help'          => esc_html__( 'Help', 'gravityforms' ),
+			'gf_about'         => esc_html__( 'About', 'gravityforms' ),
 			'gf_system_status' => esc_html__( 'System Status', 'gravityforms' ),
 		];
 		add_filter( 'osdxp_license_key_gravityforms', array( $this, 'license_key' ) );
@@ -222,6 +223,7 @@ class GF_OSDXP {
 			remove_submenu_page( $parent_menu['name'], 'gf_export' );
 			remove_submenu_page( $parent_menu['name'], 'gf_addons' );
 			remove_submenu_page( $parent_menu['name'], 'gf_system_status' );
+			remove_submenu_page( $parent_menu['name'], 'gf_about' );
 			remove_submenu_page( $parent_menu['name'], 'gf_help' );
 		}
 
@@ -274,6 +276,15 @@ class GF_OSDXP {
 			'page_title' => esc_html__( 'System Status', 'gravityforms' ),
 			'menu_title' => esc_html__( 'System Status', 'gravityforms' ),
 			'capability' => $has_full_access ? 'gform_full_access' : 'gravityforms_system_status',
+		);
+		// About page.
+		$pages[] = array(
+			'function'   => array( 'GFForms', 'about_page' ),
+			'menu_slug'  => 'gf_about',
+			'type'       => 'endpoint',
+			'page_title' => esc_html__( 'About', 'gravityforms' ),
+			'menu_title' => esc_html__( 'About', 'gravityforms' ),
+			'capability' => $has_full_access ? 'gform_full_access' : $min_cap,
 		);
 		// Help page.
 		$pages[] = array(

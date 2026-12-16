@@ -4685,6 +4685,7 @@ abstract class GFAddOn {
 		 */
 		$menu_position = apply_filters( 'gform_app_menu_position_' . $this->get_slug(), $menu_position );
 		$this->app_hook_suffix = add_menu_page( $this->get_short_title(), $this->get_short_title(), $has_full_access ? 'gform_full_access' : $min_cap, $parent_menu['name'], $callback, $this->get_app_menu_icon(), $menu_position );
+		$this->register_header_help_tab( $this->app_hook_suffix, $callback );
 
 		if ( method_exists( $this, 'load_screen_options' ) ) {
 			add_action( "load-$this->app_hook_suffix", array( $this, 'load_screen_options' ) );
@@ -4692,8 +4693,9 @@ abstract class GFAddOn {
 
 		// Adding submenu pages
 		foreach ( $menu_items as $menu_item ) {
-			$callback = isset( $menu_item['callback'] ) ? $menu_item['callback'] : array( $this, 'app_tab_page' );
-			add_submenu_page( $parent_menu['name'], $menu_item['label'], $menu_item['label'], $has_full_access || empty( $menu_item['permission'] ) ? 'gform_full_access' : $menu_item['permission'], $menu_item['name'], $callback );
+			$callback    = isset( $menu_item['callback'] ) ? $menu_item['callback'] : array( $this, 'app_tab_page' );
+			$hook_suffix = add_submenu_page( $parent_menu['name'], $menu_item['label'], $menu_item['label'], $has_full_access || empty( $menu_item['permission'] ) ? 'gform_full_access' : $menu_item['permission'], $menu_item['name'], $callback );
+			$this->register_header_help_tab( $hook_suffix, $callback );
 		}
 
 		if ( is_array( $addon_menus ) ) {
@@ -4703,9 +4705,28 @@ abstract class GFAddOn {
 		}
 
 		if ( $this->has_app_settings() ) {
-			add_submenu_page( $parent_menu['name'], esc_html__( 'Settings', 'gravityforms' ), esc_html__( 'Settings', 'gravityforms' ), $has_full_access ? 'gform_full_access' : $this->_capabilities_app_settings, $this->get_slug() . '_settings', array( $this, 'app_tab_page' ) );
+			$hook_suffix = add_submenu_page( $parent_menu['name'], esc_html__( 'Settings', 'gravityforms' ), esc_html__( 'Settings', 'gravityforms' ), $has_full_access ? 'gform_full_access' : $this->_capabilities_app_settings, $this->get_slug() . '_settings', array( $this, 'app_tab_page' ) );
+			$this->register_header_help_tab( $hook_suffix, array( $this, 'app_tab_page' ) );
 		}
 
+	}
+
+	/**
+	 * Registers the screen Help tab for add-on menu callbacks that use the tabbed app page.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param string|false $hook_suffix Hook suffix returned by add_menu_page() or add_submenu_page().
+	 * @param callable     $callback    Menu page callback.
+	 *
+	 * @return void
+	 */
+	private function register_header_help_tab( $hook_suffix, $callback ) {
+		if ( empty( $hook_suffix ) || ! is_array( $callback ) || ! isset( $callback[1] ) || 'app_tab_page' !== $callback[1] ) {
+			return;
+		}
+
+		add_action( 'load-' . $hook_suffix, array( 'GFForms', 'add_screen_help_tab' ) );
 	}
 
 	/**

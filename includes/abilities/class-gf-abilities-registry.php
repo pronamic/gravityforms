@@ -155,7 +155,8 @@ class GF_Abilities_Registry {
 			'output_schema'       => $args['output_schema'],
 			'meta'                => array(
 				'mcp'          => array_merge(
-					array( 'public' => ! \GF_MCP_Settings::is_dedicated_endpoint() ),
+					// Only Site MCP mode lists the abilities on the shared adapter server.
+					array( 'public' => \GF_MCP_Settings::ENDPOINT_SITE === \GF_MCP_Settings::get_endpoint_mode() ),
 					$args['mcp']
 				),
 				'annotations'  => array(

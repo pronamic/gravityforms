@@ -122,6 +122,19 @@ class GF_Environment_Config_Handler {
 	}
 
 	/**
+	 * Checks whether the support_url config value has been set for this environment.
+	 *
+	 * Reads the option directly rather than through the cache, so an unset option is distinguishable from a set one.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @return bool Returns true if a support URL is configured for this environment. Returns false if the default is in use.
+	 */
+	public function has_support_url() {
+		return null !== get_option( 'gf_env_support_url', null );
+	}
+
+	/**
 	 * Gets the unregistered_license_message config value.
 	 *
 	 * @since 2.6.7

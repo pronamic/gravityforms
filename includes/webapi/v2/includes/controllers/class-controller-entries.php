@@ -149,6 +149,11 @@ class GF_REST_Entries_Controller extends GF_REST_Form_Entries_Controller {
 			return $entry;
 		}
 
+		// An omitted status defaults to active, so this request could restore a trashed entry.
+		if ( ! GFCommon::current_user_can_change_entry_status( rgar( $entry, 'id' ), rgar( $entry, 'status' ) ) ) {
+			return new WP_Error( 'rest_forbidden', __( 'Trashing or restoring an entry requires the gravityforms_delete_entries capability.', 'gravityforms' ), array( 'status' => 403 ) );
+		}
+
 		$result = GFAPI::update_entry( $entry );
 
 		if ( is_wp_error( $result ) ) {

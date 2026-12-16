@@ -1673,8 +1673,28 @@ class GFFormsModel {
 		}
 	}
 
+	/**
+	 * Updates a single property of an entry.
+	 *
+	 * @since unknown
+	 * @since 3.3.0 Returns a WP_Error if the property name is not a known entry table column.
+	 *
+	 * @param int    $lead_id        The entry ID.
+	 * @param string $property_name  The name of the property to update.
+	 * @param mixed  $property_value The new property value.
+	 * @param bool   $update_akismet Whether to notify Akismet when the entry's spam status changes.
+	 * @param bool   $disable_hook   Whether to disable the entry property update hooks.
+	 *
+	 * @return int|false|WP_Error The number of rows updated (including zero if unchanged), false on database error,
+	 *                            or a WP_Error if the property name is not a known entry table column.
+	 */
 	public static function update_entry_property( $lead_id, $property_name, $property_value, $update_akismet = true, $disable_hook = false ) {
 		global $wpdb, $current_user;
+
+		// Validate the column identifier before building SQL or delegating to legacy storage.
+		if ( ! in_array( strtolower( $property_name ), self::get_lead_db_columns(), true ) ) {
+			return new WP_Error( 'property_name_incorrect', __( 'Property name incorrect', 'gravityforms' ) );
+		}
 
 		if ( version_compare( GFFormsModel::get_database_version(), '2.3-dev-1', '<' ) ) {
 			return GF_Forms_Model_Legacy::update_lead_property( $lead_id, $property_name, $property_value, $update_akismet, $disable_hook );
@@ -2164,6 +2184,11 @@ class GFFormsModel {
 	 */
 	public static function update_form_meta( $form_id, $form_meta, $meta_name = 'display_meta' ) {
 		global $wpdb;
+
+		if ( $meta_name === 'notifications' ) {
+			// Attachments are not a stored setting, they can only be added at send time by trusted hooks.
+			$form_meta = self::strip_notification_attachments( $form_meta );
+		}
 
 		$form_meta = gf_apply_filters( array( 'gform_form_update_meta', $form_id ), $form_meta, $form_id, $meta_name );
 
@@ -3018,19 +3043,33 @@ class GFFormsModel {
 			return;
 		}
 
+		// Email Service set for the notification.
+		$email_service  = rgar( $notification, 'service' );
+
+		if ( ! class_exists( 'GFNotification' ) ) {
+			require_once GFCommon::get_base_path() . '/notification.php';
+		}
+
+		// List of registered Email Services.
+		$email_services = GFNotification::get_notification_services();
+
+		// Get the label defined for the Email Service in use.
+		$key     = strtolower( trim( (string) ( $email_service ?? '' ) ) );
+		$service = rgars( $email_services, $key . '/label', 'WordPress' );
+
 		// If $note_args is empty, use default arguments for Gravity Forms core notifications.
 		if ( empty( $note_args ) ) {
 			if ( $result === true ) {
 
 				$note_args['type']    = 'notification';
 				$note_args['subtype'] = 'success';
-				$note_args['text']    = esc_html__( 'WordPress successfully passed the notification email to the sending server.', 'gravityforms' );
+				$note_args['text']    = sprintf( esc_html__( '%s successfully passed the notification email to the sending server.', 'gravityforms' ), $service );
 
 			} elseif ( $result === false ) {
 
 				$note_args['type']    = 'notification';
 				$note_args['subtype'] = 'error';
-				$note_args['text']    = esc_html__( 'WordPress was unable to send the notification email.', 'gravityforms' );
+				$note_args['text']    = sprintf( esc_html__( '%s was unable to send the notification email.', 'gravityforms' ), $service );
 
 				// Add additional error message if any.
 				if ( ! empty( $error_info ) ) {
@@ -3408,8 +3447,8 @@ class GFFormsModel {
 	 * @return int|null
 	 */
 	private static function get_source_id( $form ) {
-		if ( defined( 'DOING_AJAX' ) && DOING_AJAX && ! empty( $_SERVER['HTTP_REFERER'] ) ) {
-			$id = url_to_postid( $_SERVER['HTTP_REFERER'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash
+		if ( wp_doing_ajax() && ! empty( $_SERVER['HTTP_REFERER'] ) ) {
+			$id = GFCommon::get_post_id_from_source_url( $_SERVER['HTTP_REFERER'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash
 		} elseif ( rgget( 'gf_page' ) === 'preview' ) {
 			return null;
 		} elseif ( is_singular() ) {
@@ -4233,16 +4272,25 @@ class GFFormsModel {
 	 * Deletes a draft submission.
 	 *
 	 * @since 2.4
+	 * @since 3.3.0 Added the optional $form_id parameter.
 	 *
-	 * @param $token
+	 * @param string $token   The resume token of the draft submission to be deleted.
+	 * @param int    $form_id Optional. When provided, the draft is only deleted if it belongs to this form.
 	 *
 	 * @return false|int
 	 */
-	public static function delete_draft_submission( $token ) {
+	public static function delete_draft_submission( $token, $form_id = 0 ) {
 		global $wpdb;
 
-		$table  = version_compare( self::get_database_version(), '2.3-dev-1', '<' ) ? self::get_incomplete_submissions_table_name() : self::get_draft_submissions_table_name();
-		$result = $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE uuid = %s', $table, $token ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$table = version_compare( self::get_database_version(), '2.3-dev-1', '<' ) ? self::get_incomplete_submissions_table_name() : self::get_draft_submissions_table_name();
+
+		if ( empty( $form_id ) ) {
+			$sql = $wpdb->prepare( 'DELETE FROM %i WHERE uuid = %s', $table, $token );
+		} else {
+			$sql = $wpdb->prepare( 'DELETE FROM %i WHERE uuid = %s AND form_id = %d', $table, $token, $form_id );
+		}
+
+		$result = $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 
 		return $result;
 	}
@@ -4299,9 +4347,9 @@ class GFFormsModel {
 		$submission['files']            = $files;
 		$submission['gform_unique_id']  = $form_unique_id;
 
-		// Issue a new token if no longer valid
+		// Issue a new token if no longer valid or if the token belongs to a draft of a different form.
 		if ( ! empty( $resume_token ) ) {
-			$sql   = $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE uuid = %s', $table, $resume_token );
+			$sql   = $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE uuid = %s AND form_id = %d', $table, $resume_token, $form['id'] );
 			$count = $wpdb->get_var( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 			if ( $count != 1 ) {
 				$resume_token = false;
@@ -4342,21 +4390,22 @@ class GFFormsModel {
 			$result = $wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 				$table,
 				array(
-					'form_id'      => $form['id'],
 					'date_created' => current_time( 'mysql', true ),
 					'submission'   => $submission_json,
 					'ip'           => $ip,
 					'source_url'   => $source_url,
 				),
-				array( 'uuid' => $resume_token ),
 				array(
-					'%d',
+					'uuid'    => $resume_token,
+					'form_id' => $form['id'],
+				),
+				array(
 					'%s',
 					'%s',
 					'%s',
 					'%s',
 				),
-				array( '%s' )
+				array( '%s', '%d' )
 			);
 		}
 
@@ -4436,21 +4485,22 @@ class GFFormsModel {
 		$result = $wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 			$table,
 			array(
-				'form_id'      => $form_id,
 				'date_created' => $date_created,
 				'submission'   => $submission_json,
 				'ip'           => $ip,
 				'source_url'   => $source_url,
 			),
-			array( 'uuid' => $resume_token ),
 			array(
-				'%d',
+				'uuid'    => $resume_token,
+				'form_id' => $form_id,
+			),
+			array(
 				'%s',
 				'%s',
 				'%s',
 				'%s',
 			),
-			array( '%s' )
+			array( '%s', '%d' )
 		);
 
 		return $result ? $resume_token : $result;
@@ -4501,19 +4551,27 @@ class GFFormsModel {
 	 * Returns the values for the draft submission.
 	 *
 	 * @since 2.4
+	 * @since 3.3.0 Added the optional $form_id parameter.
 	 *
-	 * @param $resume_token
+	 * @param string $resume_token The resume token of the draft submission.
+	 * @param int    $form_id      Optional. When provided, the draft is only returned if it belongs to this form.
 	 *
 	 * @return array|null|object
 	 */
-	public static function get_draft_submission_values( $resume_token ) {
+	public static function get_draft_submission_values( $resume_token, $form_id = 0 ) {
 		global $wpdb;
 
 		self::purge_expired_draft_submissions();
 
 		$table = version_compare( self::get_database_version(), '2.3-dev-1', '<' ) ? self::get_incomplete_submissions_table_name() : self::get_draft_submissions_table_name();
-		$sql   = $wpdb->prepare( 'SELECT date_created, form_id, submission, source_url FROM %i WHERE uuid = %s', $table, $resume_token );
-		$row   = $wpdb->get_row( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+
+		if ( empty( $form_id ) ) {
+			$sql = $wpdb->prepare( 'SELECT date_created, form_id, submission, source_url FROM %i WHERE uuid = %s', $table, $resume_token );
+		} else {
+			$sql = $wpdb->prepare( 'SELECT date_created, form_id, submission, source_url FROM %i WHERE uuid = %s AND form_id = %d', $table, $resume_token, $form_id );
+		}
+
+		$row = $wpdb->get_row( $sql, ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 
 		if ( ! empty( $row ) ) {
 			$form              = self::get_form_meta( $row['form_id'] );
@@ -4562,18 +4620,26 @@ class GFFormsModel {
 	 * Adds the email address to the draft submission.
 	 *
 	 * @since 2.4
+	 * @since 3.3.0 Added the optional $form_id parameter.
 	 *
-	 * @param $token
-	 * @param $email
+	 * @param string $token   The resume token of the draft submission.
+	 * @param string $email   The email address to be saved.
+	 * @param int    $form_id Optional. When provided, the email is only saved if the draft belongs to this form.
 	 *
 	 * @return false|int
 	 */
-	public static function add_email_to_draft_sumbmission( $token, $email ) {
+	public static function add_email_to_draft_sumbmission( $token, $email, $form_id = 0 ) {
 		global $wpdb;
 		self::purge_expired_draft_submissions();
 
-		$table  = version_compare( self::get_database_version(), '2.3-dev-1', '<' ) ? self::get_incomplete_submissions_table_name() : self::get_draft_submissions_table_name();
-		$sql    = $wpdb->prepare( 'UPDATE %i SET email = %s WHERE uuid = %s', $table, $email, $token );
+		$table = version_compare( self::get_database_version(), '2.3-dev-1', '<' ) ? self::get_incomplete_submissions_table_name() : self::get_draft_submissions_table_name();
+
+		if ( empty( $form_id ) ) {
+			$sql = $wpdb->prepare( 'UPDATE %i SET email = %s WHERE uuid = %s', $table, $email, $token );
+		} else {
+			$sql = $wpdb->prepare( 'UPDATE %i SET email = %s WHERE uuid = %s AND form_id = %d', $table, $email, $token, $form_id );
+		}
+
 		$result = $wpdb->query( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 
 		return $result;
@@ -7338,6 +7404,32 @@ class GFFormsModel {
 	}
 
 	/**
+	 * Removes the attachments property from the given notifications.
+	 *
+	 * Attachments are not a notification setting; they can only be added at send time by the gform_notification filter.
+	 * Stripping the property prevents arbitrary server paths being stored with the form meta.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param mixed $notifications The notifications to be saved.
+	 *
+	 * @return mixed
+	 */
+	public static function strip_notification_attachments( $notifications ) {
+		if ( ! is_array( $notifications ) ) {
+			return $notifications;
+		}
+
+		foreach ( $notifications as $key => $notification ) {
+			if ( is_array( $notification ) ) {
+				unset( $notifications[ $key ]['attachments'] );
+			}
+		}
+
+		return $notifications;
+	}
+
+	/**
 	 * Returns the ids of the specified forms.
 	 *
 	 * @since unknown
@@ -7911,13 +8003,15 @@ class GFFormsModel {
 		return $form_meta;
 	}
 
-	public static function maybe_sanitize_form_settings( $form ) {
-		if ( isset( $form['version'] ) && version_compare( $form['version'], '1.9.6.10', '>=' ) ) {
-			$form = self::sanitize_settings( $form );
-		}
-		return $form;
-	}
-
+	/**
+	 * Sanitizes the form settings and field properties according to the current user's capabilities.
+	 *
+	 * @since unknown
+	 *
+	 * @param array $form The form meta to be sanitized.
+	 *
+	 * @return array The sanitized form meta.
+	 */
 	public static function sanitize_settings( $form ) {
 
 		$form['version'] = GFForms::$version;
@@ -8545,16 +8639,16 @@ function gform_get_meta( $entry_id, $meta_key ) {
 
 	global $wpdb, $_gform_lead_meta;
 
-	//get from cache if available
+	// Get from cache if available.
 	$cache_key = get_current_blog_id() . '_' . $entry_id . '_' . $meta_key;
 	if ( array_key_exists( $cache_key, $_gform_lead_meta ) ) {
-		return maybe_unserialize( $_gform_lead_meta[ $cache_key ] );
+		return $_gform_lead_meta[ $cache_key ];
 	}
 
 	$table_name                     = GFFormsModel::get_entry_meta_table_name();
 	$results                        = $wpdb->get_results( $wpdb->prepare( 'SELECT meta_value FROM %i WHERE entry_id=%d AND meta_key=%s', $table_name, $entry_id, $meta_key ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.DirectQuery
 	$value                          = isset( $results[0] ) ? $results[0]->meta_value : null;
-	$meta_value                     = $value === null ? false : maybe_unserialize( $value );
+	$meta_value                     = $value === null ? false : GFCommon::maybe_unserialize( $value );
 	$_gform_lead_meta[ $cache_key ] = $meta_value;
 
 	return $meta_value;

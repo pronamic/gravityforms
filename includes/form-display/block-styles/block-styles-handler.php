@@ -161,6 +161,8 @@ class Block_Styles_Handler {
 			$properties['gf-field-date-custom-icon-max-height']      = 'var(--gf-field-date-icon-size)';
 			$properties['gf-field-date-custom-icon-max-width']       = 'var(--gf-field-date-icon-size)';
 			$properties['gf-ctrl-file-prog-btn-icon-size']           = '26px';
+			$properties['gf-ctrl-range-thumb-height']                = 'var(--gf-ctrl-size)';
+			$properties['gf-ctrl-range-thumb-width']                 = 'var(--gf-ctrl-size)';
 		}
 
 		return $properties;

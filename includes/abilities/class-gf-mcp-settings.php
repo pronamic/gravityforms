@@ -68,6 +68,38 @@ class GF_MCP_Settings {
 	const ENDPOINT_DEDICATED = 'dedicated';
 
 	/**
+	 * Endpoint mode: the WordPress.com MCP server, through the Jetpack connection.
+	 *
+	 * WordPress.com calls the core Abilities REST routes as the connected user,
+	 * so Gravity Forms registers no local MCP server in this mode.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @var string
+	 */
+	const ENDPOINT_WPCOM = 'wpcom';
+
+	/**
+	 * URL of the WordPress.com MCP server.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @var string
+	 */
+	const WPCOM_MCP_URL = 'https://public-api.wordpress.com/wpcom/v2/mcp/v1';
+
+	/**
+	 * Lowest Jetpack version that publishes site abilities to the WordPress.com MCP server.
+	 *
+	 * Placeholder until Automattic confirms the release version.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @var string
+	 */
+	const WPCOM_MIN_JETPACK_VERSION = '16.4';
+
+	/**
 	 * REST API namespace for MCP servers.
 	 *
 	 * @since 3.1.0
@@ -428,6 +460,27 @@ class GF_MCP_Settings {
 		// hidden (live) whenever the master toggle is off, so the whole page below
 		// the toggle collapses together.
 		if ( self::is_mcp_available() ) {
+			$endpoint_choices = array(
+				array(
+					'label'   => esc_html__( 'Dedicated Endpoint (recommended)', 'gravityforms' ),
+					'value'   => self::ENDPOINT_DEDICATED,
+					'tooltip' => esc_html__( 'A Gravity Forms-only endpoint. Each enabled tool is listed directly to the AI assistant, which is the most reliable way for it to discover and use them. Other plugins are not reachable through this connection.', 'gravityforms' ),
+				),
+				array(
+					'label'   => esc_html__( 'Site MCP', 'gravityforms' ),
+					'value'   => self::ENDPOINT_SITE,
+					'tooltip' => esc_html__( 'The shared WordPress endpoint used by all MCP-enabled plugins. One connection covers your whole site, but Gravity Forms tools are reached indirectly through WordPress\'s generic discovery tools rather than listed directly. Choose this only if you specifically want a single shared connection.', 'gravityforms' ),
+				),
+			);
+
+			if ( self::is_wpcom_available() ) {
+				$endpoint_choices[] = array(
+					'label'   => esc_html__( 'WordPress.com', 'gravityforms' ),
+					'value'   => self::ENDPOINT_WPCOM,
+					'tooltip' => esc_html__( 'Connect through the WordPress.com MCP server with your Jetpack connection. Turn on the Gravity Forms tools in the Jetpack MCP settings, or in the MCP settings for this site on WordPress.com. Gravity Forms does not add a local endpoint in this mode.', 'gravityforms' ),
+				);
+			}
+
 			$fields['mcp_endpoint_mode'] = array(
 				'id'          => 'section_mcp_endpoint_mode',
 				'title'       => esc_html__( 'Endpoint Mode', 'gravityforms' ),
@@ -446,20 +499,9 @@ class GF_MCP_Settings {
 						'name'          => 'mcp_endpoint_mode',
 						'type'          => 'radio',
 						'horizontal'    => true,
-						'choices'       => array(
-							array(
-								'label'   => esc_html__( 'Dedicated Endpoint (recommended)', 'gravityforms' ),
-								'value'   => self::ENDPOINT_DEDICATED,
-								'tooltip' => esc_html__( 'A Gravity Forms-only endpoint. Each enabled tool is listed directly to the AI assistant, which is the most reliable way for it to discover and use them. Other plugins are not reachable through this connection.', 'gravityforms' ),
-							),
-							array(
-								'label'   => esc_html__( 'Site MCP', 'gravityforms' ),
-								'value'   => self::ENDPOINT_SITE,
-								'tooltip' => esc_html__( 'The shared WordPress endpoint used by all MCP-enabled plugins. One connection covers your whole site, but Gravity Forms tools are reached indirectly through WordPress\'s generic discovery tools rather than listed directly. Choose this only if you specifically want a single shared connection.', 'gravityforms' ),
-							),
-						),
-						'save_callback' => function ( $field, $value ) {
-							$valid = array( self::ENDPOINT_SITE, self::ENDPOINT_DEDICATED );
+						'choices'       => $endpoint_choices,
+						'save_callback' => function ( $field, $value ) use ( $endpoint_choices ) {
+							$valid = wp_list_pluck( $endpoint_choices, 'value' );
 							$value = in_array( $value, $valid, true ) ? $value : self::ENDPOINT_DEDICATED;
 							update_option( self::OPTION_ENDPOINT_MODE, $value );
 							return $value;
@@ -1008,14 +1050,53 @@ class GF_MCP_Settings {
 	 *
 	 * @since 3.1.0
 	 *
-	 * @return string 'site' or 'dedicated'.
+	 * @return string 'site', 'dedicated' or 'wpcom'.
 	 */
 	public static function get_endpoint_mode() {
 		$mode = get_option( self::OPTION_ENDPOINT_MODE, self::ENDPOINT_DEDICATED );
 
+		// The WordPress.com mode needs the Jetpack connection. Without it, keep a local endpoint.
+		if ( self::ENDPOINT_WPCOM === $mode ) {
+			return self::is_wpcom_available() ? $mode : self::ENDPOINT_DEDICATED;
+		}
+
 		return in_array( $mode, array( self::ENDPOINT_SITE, self::ENDPOINT_DEDICATED ), true )
 			? $mode
 			: self::ENDPOINT_DEDICATED;
+	}
+
+	/**
+	 * Check if the site can use the WordPress.com MCP server.
+	 *
+	 * The Jetpack plugin must be active at the minimum version, and the site must
+	 * be connected. Other plugins ship the connection package too, so the version
+	 * constant is the check for the plugin itself.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @return bool
+	 */
+	public static function is_wpcom_available() {
+		return defined( 'JETPACK__VERSION' )
+			&& self::meets_wpcom_jetpack_version( JETPACK__VERSION )
+			&& class_exists( '\Automattic\Jetpack\Connection\Manager' )
+			&& ( new \Automattic\Jetpack\Connection\Manager() )->is_connected();
+	}
+
+	/**
+	 * Check if a Jetpack version is at least the minimum for the WordPress.com MCP server.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param string $version The Jetpack version, with or without a pre-release suffix.
+	 *
+	 * @return bool
+	 */
+	public static function meets_wpcom_jetpack_version( $version ) {
+		// A pre-release build of the minimum version (16.4-beta, 16.4-a.5) counts as that version.
+		$version = preg_replace( '/[^0-9.].*$/', '', (string) $version );
+
+		return version_compare( $version, self::WPCOM_MIN_JETPACK_VERSION, '>=' );
 	}
 
 	/**
@@ -1041,6 +1122,9 @@ class GF_MCP_Settings {
 	 */
 	private static function get_mcp_endpoint_url() {
 		$site_url = untrailingslashit( get_rest_url() );
+		if ( self::ENDPOINT_WPCOM === self::get_endpoint_mode() ) {
+			return self::WPCOM_MCP_URL;
+		}
 		if ( self::is_dedicated_endpoint() ) {
 			return $site_url . '/' . self::MCP_ROUTE_NAMESPACE . '/' . self::MCP_SERVER_SLUG;
 		}
@@ -1061,10 +1145,13 @@ class GF_MCP_Settings {
 	 * @return string
 	 */
 	private static function get_endpoint_preview_html() {
-		$base_url    = untrailingslashit( get_rest_url() );
+		// Full URLs with an empty base, because the WordPress.com URL is not on this site.
+		$base_url    = '';
+		$site_url    = untrailingslashit( get_rest_url() );
 		$paths       = array(
-			self::ENDPOINT_SITE      => '/' . self::MCP_ROUTE_NAMESPACE . '/' . self::MCP_DEFAULT_SERVER_SLUG,
-			self::ENDPOINT_DEDICATED => '/' . self::MCP_ROUTE_NAMESPACE . '/' . self::MCP_SERVER_SLUG,
+			self::ENDPOINT_SITE      => $site_url . '/' . self::MCP_ROUTE_NAMESPACE . '/' . self::MCP_DEFAULT_SERVER_SLUG,
+			self::ENDPOINT_DEDICATED => $site_url . '/' . self::MCP_ROUTE_NAMESPACE . '/' . self::MCP_SERVER_SLUG,
+			self::ENDPOINT_WPCOM     => self::WPCOM_MCP_URL,
 		);
 		$current_url = self::get_mcp_endpoint_url();
 

@@ -282,7 +282,7 @@ class GF_Field_SingleProduct extends GF_Field {
 		}
 
 		return array(
-			$input_1_id => rgar( $value, $input_1_id, $this->label ),
+			$input_1_id => html_entity_decode( esc_attr( (string) rgar( $value, $input_1_id, $this->label ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
 			$input_2_id => GFCommon::to_number( $price ),
 		);
 	}

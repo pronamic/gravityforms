@@ -207,12 +207,13 @@ class GFAutoUpgrade {
 		}
 
 		$new_version = rgar( $version_info, 'version', '0' );
+		$package     = $version_info['url'] ? str_replace( '{KEY}', $this->get_key(), $version_info['url'] ) : '';
 
 		$plugin = array(
 			'plugin'                          => $this->_path,
 			'url'                             => $this->_url,
 			'slug'                            => $this->_slug,
-			'package'                         => $version_info['url'] ? str_replace( '{KEY}', $this->get_key(), $version_info['url'] ) : '',
+			'package'                         => $package,
 			'new_version'                     => $new_version,
 			'version_latest'                  => $version_info['version_latest'],
 			'id'                              => '0',
@@ -221,7 +222,13 @@ class GFAutoUpgrade {
 			'minimum_requirements_message'    => $version_info['minimum_requirements_message'],
 		);
 
-		if ( $version_info['is_minimum_requirements_blocked'] || ! rgar( $version_info, 'is_valid_key' ) || version_compare( $this->_version, $new_version, '>=' ) ) {
+		$is_requirements_blocked = (bool) rgar( $version_info, 'is_minimum_requirements_blocked' );
+		$is_invalid_key          = ! rgar( $version_info, 'is_valid_key' );
+		$is_max_sites            = rgar( $version_info, 'status' ) === \Gravity_Forms\Gravity_Forms\License\GF_License_Statuses::MAX_SITES_EXCEEDED;
+		$is_package_empty        = rgblank( $package );
+		$is_up_to_date           = version_compare( $this->_version, $new_version, '>=' );
+
+		if ( $is_requirements_blocked || $is_invalid_key || $is_max_sites || $is_package_empty || $is_up_to_date ) {
 			unset( $option->response[ $this->_path ] );
 			$option->no_update[ $this->_path ] = (object) $plugin;
 		} else {
@@ -298,6 +305,7 @@ class GFAutoUpgrade {
 		return array(
 			'is_error'                        => rgar( $version_info, 'is_error' ),
 			'is_valid_key'                    => rgar( $version_info, 'is_valid_key' ),
+			'status'                          => rgar( $version_info, 'status' ),
 			'is_available'                    => rgar( $offering, 'is_available' ),
 			'version'                         => rgar( $offering, 'version' ),
 			'version_latest'                  => rgar( $offering, 'version_latest' ),

@@ -275,14 +275,22 @@ class GFFormList {
 				gfPageLoaded = true;
 				$( '.gform_active_icon' ).removeClass( 'gf_not_ready' );
 
-				$( '#current-page-selector' ).keyup( function( event ) {
-					if ( event.keyCode == 13 ) {
-						var url = <?php echo json_encode( esc_url_raw( remove_query_arg( 'paged' ) ) ); ?>;
-						var page = parseInt( this.value );
-						document.location = url + '&paged=' + page;
+				jQuery( '#current-page-selector, #current-page-selector-bottom' ).on( 'keydown keypress', function( event ) {
+					if ( event.which === 13 || event.keyCode === 13 ) {
 						event.preventDefault();
+						event.stopPropagation();
+
+						var url  = <?php echo json_encode( esc_url_raw( remove_query_arg( 'paged' ) ) ); ?>;
+						var page = parseInt( this.value, 10 );
+
+						if ( isNaN( page ) || page < 1 ) {
+							page = 1;
+						}
+
+						var separator = url.indexOf( '?' ) === -1 ? '?' : '&';
+						document.location = url + separator + 'paged=' + page;
 					}
-				} );
+				});
 
 			} );
 
@@ -1054,6 +1062,25 @@ class GF_Form_List_Table extends WP_List_Table {
 
 			echo '<div id="message" class="alert ' . ( isset( $message_class ) ? esc_attr( $message_class ) : 'success' ) . '  "><p>' . esc_html( $message ) . '</p></div>';
 		}
+	}
+
+	/**
+	 * Displays the pagination, including a link to export the current form's entries.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param string $which The location of the pagination: 'top' or 'bottom'.
+	 */
+	protected function pagination( $which ) {
+		ob_start();
+		parent::pagination( 'top' );
+		$pagination = ob_get_clean();
+
+		if ( 'bottom' === $which ) {
+			$pagination = GFCommon::make_bottom_pagination_unique( $pagination );
+		}
+
+		echo $pagination; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 	}
 
 	function extra_tablenav( $which ) {

@@ -243,7 +243,7 @@ class GF_Auto_Updates_Handler {
 	 * those while checking for plugin updates, not on gform_post_loaded. Returning the transient
 	 * unchanged lets GFAutoUpgrade append each inactive add-on at the normal check priority.
 	 *
-	 * @since next
+	 * @since 3.3.0
 	 *
 	 * @param object|false $update_data Update transient value.
 	 *

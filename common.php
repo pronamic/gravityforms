@@ -502,6 +502,34 @@ class GFCommon {
 		return wp_strip_all_tags( $reencoded_json );
 	}
 
+	/**
+	 * Returns the major and minor numbers of a Gravity Forms version.
+	 *
+	 * For example, 3.2.2.1 returns 3.2. When no version is passed, the installed version is used.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param string|null $version Version string. Defaults to the installed version.
+	 *
+	 * @return string
+	 */
+	public static function get_major_minor_version( $version = null ) {
+		if ( $version === null ) {
+			$version = GFForms::$version;
+		}
+
+		$parts   = explode( '.', (string) $version );
+		$numbers = array();
+
+		foreach ( array_slice( $parts, 0, 2 ) as $part ) {
+			if ( preg_match( '/^\d+/', $part, $matches ) ) {
+				$numbers[] = $matches[0];
+			}
+		}
+
+		return implode( '.', $numbers );
+	}
+
 	//Returns the url of the plugin's root folder
 	public static function get_base_url() {
 		return plugins_url( '', __FILE__ );
@@ -634,6 +662,62 @@ class GFCommon {
 		}
 
 		return true;
+	}
+
+	/**
+	 * Returns the notification attachments as an array.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param mixed $attachments A single path or an array of paths.
+	 *
+	 * @return array
+	 */
+	public static function get_attachments_array( $attachments ) {
+		if ( empty( $attachments ) ) {
+			return array();
+		}
+
+		return is_array( $attachments ) ? $attachments : array( $attachments );
+	}
+
+	/**
+	 * Removes stored notification attachments that are not inside the form's upload folder.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param array $attachments The stored attachment paths.
+	 * @param int   $form_id     The ID of the form the notification belongs to.
+	 *
+	 * @return array
+	 */
+	public static function remove_untrusted_attachments( $attachments, $form_id ) {
+		$form_upload_path = GFFormsModel::get_upload_path( $form_id );
+		$resolved_root    = $form_upload_path ? realpath( $form_upload_path ) : false;
+		$allowed_root     = $resolved_root ? trailingslashit( wp_normalize_path( $resolved_root ) ) : '';
+
+		$trusted_attachments = array();
+
+		foreach ( $attachments as $attachment_path ) {
+			$resolved_path = false;
+
+			if ( is_string( $attachment_path ) && strpos( $attachment_path, "\0" ) === false ) {
+				$resolved_path = realpath( $attachment_path );
+			}
+
+			$is_trusted = $allowed_root
+				&& $resolved_path
+				&& is_file( $resolved_path )
+				&& str_starts_with( wp_normalize_path( $resolved_path ), $allowed_root );
+
+			if ( $is_trusted ) {
+				$trusted_attachments[] = $attachment_path;
+			} else {
+				self::log_debug( __METHOD__ . '(): Dropped notification attachment outside the form upload folder: ' . print_r( $attachment_path, true ) );
+			}
+		}
+
+		return $trusted_attachments;
 	}
 
 	/**
@@ -1629,6 +1713,42 @@ class GFCommon {
 		return $item_value;
 	}
 
+	/**
+	 * Resolves the post a submission URL or referer points to, without trusting submitter-supplied query arguments.
+	 *
+	 * Ensures that merge tags show data from the submission URL, not from a page embedded in a query argument, to 
+	 * prevent merge tags from revealing private or non-public data.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param string $url The submission URL or referer.
+	 *
+	 * @return int The post ID, or 0 when the URL does not resolve to a post the current user may view.
+	 */
+	public static function get_post_id_from_source_url( $url ) {
+		if ( ! is_string( $url ) || '' === $url ) {
+			return 0;
+		}
+
+		$path      = untrailingslashit( (string) wp_parse_url( $url, PHP_URL_PATH ) );
+		$home_path = untrailingslashit( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ) );
+		if ( '' !== $path && $path !== $home_path ) {
+			$url = preg_replace( '/[?#].*$/s', '', $url );
+		}
+
+		$post_id = url_to_postid( $url );
+		if ( empty( $post_id ) ) {
+			return 0;
+		}
+
+		$source_post = get_post( $post_id );
+		if ( empty( $source_post ) || ( ! is_post_publicly_viewable( $source_post ) && ! current_user_can( 'read_post', $source_post->ID ) ) ) {
+			return 0;
+		}
+
+		return (int) $post_id;
+	}
+
 	public static function get_embed_post() {
 		global $embed_post, $post, $wp_query;
 
@@ -1795,7 +1915,7 @@ class GFCommon {
 
 				$source_id = absint( rgar( $entry, 'source_id' ) );
 				if ( empty( $source_id ) && empty( $post ) && ! empty( $entry['source_url'] ) ) {
-					$source_id = url_to_postid( $entry['source_url'] );
+					$source_id = self::get_post_id_from_source_url( $entry['source_url'] );
 				}
 
 				if ( empty( $source_id ) && ( empty( $post_array ) || rgar( $post_array, 'ID' ) != rgobj( $post, 'ID' ) ) ) {
@@ -1941,11 +2061,6 @@ class GFCommon {
 					break;
 
 				case 'section' :
-
-					if ( GFFormsModel::is_field_hidden( $form, $field, array(), $lead ) ) {
-						break;
-					}
-
 					if ( ( ! GFCommon::is_section_empty( $field, $form, $lead ) || $display_empty ) && ! $field->is_administrative() ) {
 
 						switch ( $format ) {
@@ -1979,9 +2094,6 @@ class GFCommon {
 						if ( $display_product_summary ) {
 							break;
 						}
-					} else if ( GFFormsModel::is_field_hidden( $form, $field, array(), $lead ) ) {
-						// ignore fields hidden by conditional logic
-						break;
 					}
 
 					// Look for product fields inside the repeater, including nested repeaters.
@@ -2124,6 +2236,12 @@ class GFCommon {
 
 		GFCommon::log_debug( __METHOD__ . sprintf( '(): Starting to process notification (#%s - %s)%s.', rgar( $notification, 'id', 'custom' ), rgar( $notification, 'name', 'custom' ), $for_entry ) );
 
+		// Attachments stored with the notification are untrusted; only keep those inside the form's upload folders.
+		$stored_attachments = self::get_attachments_array( rgar( $notification, 'attachments' ) );
+		if ( ! empty( $stored_attachments ) ) {
+			$notification['attachments'] = self::remove_untrusted_attachments( $stored_attachments, rgar( $form, 'id' ) );
+		}
+
 		$notification = gf_apply_filters( array( 'gform_notification', $form['id'] ), $notification, $form, $lead );
 
 		$to_field = '';
@@ -2201,13 +2319,8 @@ class GFCommon {
 			$message = str_replace( array( '&#91;', '&#93;', '&#091;', '&#093;', '&#92;' ), array( '[', ']', '[', ']', '\\' ), $message );
 		}
 
-		// Allow attachments to be passed as a single path (string) or an array of paths, if string provided, add to array.
-		$attachments = rgar( $notification, 'attachments' );
-		if ( ! empty( $attachments ) ) {
-			$attachments = is_array( $attachments ) ? $attachments : array( $attachments );
-		} else {
-			$attachments = array();
-		}
+		// Stored attachments were validated above; attachments added by trusted hooks are kept as is.
+		$attachments = self::get_attachments_array( rgar( $notification, 'attachments' ) );
 
 		// Add attachment fields.
 		if ( rgar( $notification, 'enableAttachments', false ) ) {
@@ -2921,6 +3034,51 @@ Content-Type: text/html;
 	}
 
 	/**
+	 * Checks whether the current user can make an entry status change.
+	 *
+	 * Changes to or from trash require gravityforms_delete_entries. The same rule applies to values other than
+	 * active, spam, or empty, since the database may treat values such as "TRASH" as trash.
+	 * Keeping the same status does not require delete permission.
+	 *
+	 * The caller must still check permission to edit entries. Pass the value being written, or an empty value
+	 * when a full-entry update omits status: GFAPI::update_entry() defaults it to active, which can restore an entry.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param int|array $entry      The entry ID or the stored entry.
+	 * @param mixed     $new_status The requested status.
+	 *
+	 * @return bool
+	 */
+	public static function current_user_can_change_entry_status( $entry, $new_status ) {
+		if ( self::current_user_can_any( 'gravityforms_delete_entries' ) ) {
+			return true;
+		}
+
+		if ( is_scalar( $entry ) ) {
+			$entry = GFAPI::get_entry( $entry );
+		}
+
+		if ( ! is_array( $entry ) ) {
+			// Let the caller report a missing entry.
+			return true;
+		}
+
+		$old_status = (string) rgar( $entry, 'status' );
+		$new_status = is_scalar( $new_status ) ? (string) $new_status : '';
+
+		// Only these status values are known not to mean trash.
+		$non_trash_statuses = array( 'active', 'spam', '' );
+		if ( $old_status === $new_status || ( in_array( $old_status, $non_trash_statuses, true ) && in_array( $new_status, $non_trash_statuses, true ) ) ) {
+			return true;
+		}
+
+		self::log_debug( __METHOD__ . sprintf( '(): User ID %d is not allowed to change the status of entry #%d from "%s" to "%s"; gravityforms_delete_entries is required.', get_current_user_id(), rgar( $entry, 'id' ), $old_status, $new_status ) );
+
+		return false;
+	}
+
+	/**
 	 * Determines if the current user can access the entry list column selector.
 	 *
 	 * @since 3.0.3
@@ -3167,6 +3325,11 @@ Content-Type: text/html;
 		 */
 		$is_valid_license_info = ( ! is_wp_error( $license_info ) && is_a( $license_info, Gravity_Forms\Gravity_Forms\License\GF_License_API_Response::class ) );
 
+		$status = '';
+		if ( $is_valid_license_info ) {
+			$status = $license_info->max_seats_exceeded() ? \Gravity_Forms\Gravity_Forms\License\GF_License_Statuses::MAX_SITES_EXCEEDED : $license_info->get_status();
+		}
+
 		return array(
 			'is_valid_key'    => $is_valid_license_info && $license_info->can_be_used(),
 			'reason'          => $license_info->get_error_message(),
@@ -3174,7 +3337,7 @@ Content-Type: text/html;
 			'url'             => rgars( $plugins, 'gravityforms/url' ),
 			'is_error'        => is_wp_error( $license_info ) || $license_info->has_errors(),
 			'offerings'       => $plugins,
-			'status'          => ( $is_valid_license_info ) ? $license_info->get_status() : '',
+			'status'          => $status,
 			'is_available'    => rgars( $plugins, 'gravityforms/is_available' ),
 		);
 	}
@@ -3369,18 +3532,25 @@ Content-Type: text/html;
 		}
 
 		$version = rgar( $version_info, 'version', '0' );
+		$url     = rgar( $version_info, 'url' );
+		$package = is_string( $url ) && ! empty( $url ) ? str_replace( '{KEY}', GFCommon::get_key(), $url ) : '';
 
-		$url    = rgar( $version_info, 'url' );
 		$plugin = array(
 			'url'         => 'https://gravityforms.com',
 			'slug'        => 'gravityforms',
 			'plugin'      => $plugin_path,
-			'package'     => str_replace( '{KEY}', GFCommon::get_key(), $url ),
+			'package'     => $package,
 			'new_version' => $version,
 			'id'          => '0',
 		);
-		// Empty response means that the key is invalid. Do not queue for upgrade.
-		if ( ! rgar( $version_info, 'is_valid_key' ) || version_compare( GFCommon::$version, $version, '>=' ) ) {
+
+		$is_invalid_key   = ! rgar( $version_info, 'is_valid_key' );
+		$is_max_sites     = rgar( $version_info, 'status' ) === \Gravity_Forms\Gravity_Forms\License\GF_License_Statuses::MAX_SITES_EXCEEDED;
+		$is_package_empty = rgblank( $package );
+		$is_up_to_date    = version_compare( GFCommon::$version, $version, '>=' );
+
+		// Empty response, missing package URL, or exceeded sites means we should not queue for upgrade.
+		if ( $is_invalid_key || $is_max_sites || $is_package_empty || $is_up_to_date ) {
 			unset( $option->response[ $plugin_path ] );
 			$option->no_update[ $plugin_path ] = (object) $plugin;
 		} else {
@@ -5902,10 +6072,10 @@ Content-Type: text/html;
 			'calculation',
 			'singleshipping'
 		);
-		$unsupported_field_types = array( 'category' );
+		$unsupported_field_types = array( 'post_category', 'quiz', 'survey', 'poll' );
 		$input_type              = RGFormsModel::get_input_type( $field );
 
-		return in_array( $input_type, $supported_input_types ) && ! in_array( $input_type, $unsupported_field_types );
+		return in_array( $input_type, $supported_input_types ) && ! in_array( rgar( $field, 'type' ), $unsupported_field_types );
 	}
 
 	public static function log_error( $message ) {
@@ -6419,6 +6589,15 @@ Content-Type: text/html;
 			</div>
 		</header>
 		<?php
+
+		/**
+		 * Fires after the Gravity Forms admin header.
+		 *
+		 * Used to render the dismissible new-features notice.
+		 *
+		 * @since 3.3.0
+		 */
+		do_action( 'gform_admin_header' );
 	}
 
 	/**
@@ -6447,6 +6626,7 @@ Content-Type: text/html;
 		?>
 		<div id="gf-admin-notices-wrapper">
 		<?php self::admin_screen_reader_title(); ?>
+		<hr class="wp-header-end" />
 		</div>
 		<?php
 
@@ -8728,6 +8908,25 @@ Content-Type: text/html;
 		}
 
 		return [ 'block' => false, 'message' => null ];
+	}
+
+	/**
+	 * Renames IDs and the input name in top pagination markup so it can be reused at the bottom without duplicates.
+	 *
+	 * @since 3.3.0
+	 *
+	 * @param string $pagination The pagination markup.
+	 *
+	 * @return string
+	 */
+	public static function make_bottom_pagination_unique( $pagination ) {
+		$pagination = str_replace(
+			array( 'current-page-selector', 'table-paging' ),
+			array( 'current-page-selector-bottom', 'table-paging-bottom' ),
+			$pagination
+		);
+
+		return preg_replace( '/name=([\'"])paged\1/', 'name=$1paged_bottom$1', $pagination );
 	}
 }
 
